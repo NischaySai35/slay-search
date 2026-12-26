@@ -4,6 +4,8 @@ import html
 import json
 import os
 import re
+import threading
+import time
 import urllib.parse
 import urllib.request
 
@@ -22,8 +24,27 @@ def cand(url, title="", snippet="", date=None, via=""):
     return {"url": url, "title": clip(title, 200), "snippet": clip(snippet, 600), "date": date, "via": via}
 
 
+_ddg_lock, _ddg = threading.Lock(), {"next": 0.0, "off": 0.0}
+
+
 def ddg(query):
-    page = fetch.get("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": clip(query, 380)}), timeout=6)
+    """One request at a time, spaced out. A bot challenge means stop asking for a while, not try harder."""
+    if time.time() < _ddg["off"]:
+        return []
+    if not _ddg_lock.acquire(timeout=4):
+        return []
+    try:
+        wait = _ddg["next"] - time.time()
+        if wait > 0:
+            time.sleep(min(wait, 2))
+        page = fetch.get("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": clip(query, 380)}), timeout=6)
+        if time.time() - page.at < 5:
+            _ddg["next"] = time.time() + 1.2
+        if page.status != 200 or "anomaly-modal" in page.text:
+            _ddg["off"] = time.time() + 600
+            return []
+    finally:
+        _ddg_lock.release()
     out = []
     for chunk in re.split(r'<div class="result results_links', page.text)[1:]:
         if chunk.startswith("_ad") or "result--ad" in chunk[:200]:
@@ -76,8 +97,16 @@ def web(query):
     return safe(ddg, query)
 
 
-def gather(jobs, timeout):
-    """Run [(fn, args...)] in parallel and keep what finishes in time, in job order."""
+def gather(jobs, timeout, enough=None, soft=None):
+    """Run [(fn, args...)] in parallel and keep what finishes in time, in job order.
+    After `soft` seconds, stop waiting as soon as `enough` items are in."""
     fs = [POOL.submit(safe, *j) for j in jobs]
-    cf.wait(fs, timeout=timeout)
+    end = time.monotonic() + timeout
+    left = set(fs)
+    if soft:
+        _, left = cf.wait(fs, timeout=soft)
+        while left and time.monotonic() < end and sum(len(f.result()) for f in fs if f.done()) < enough:
+            _, left = cf.wait(left, timeout=min(0.5, max(0.01, end - time.monotonic())), return_when=cf.FIRST_COMPLETED)
+    else:
+        cf.wait(fs, timeout=timeout)
     return [f.result() if f.done() else [] for f in fs]

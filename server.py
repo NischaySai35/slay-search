@@ -2,11 +2,13 @@
 import argparse
 import concurrent.futures as cf
 import json
+import signal
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import engine
 import fetch
+import work
 
 WORK = cf.ThreadPoolExecutor(32, thread_name_prefix="call")
 DEADLINE = 18.5
@@ -125,4 +127,7 @@ class Server(ThreadingHTTPServer):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8787)
-    Server(("127.0.0.1", ap.parse_args().port), Handler).serve_forever()
+    srv = Server(("127.0.0.1", ap.parse_args().port), Handler)
+    work.start()
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    srv.serve_forever()

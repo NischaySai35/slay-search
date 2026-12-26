@@ -78,7 +78,7 @@ def clean(p):
                 stealth and prose and _ORDER.search(t) and not _CONSENT.search(t):
             flag(how, secret or t, lead="Removed hidden instruction")
         elif stealth:
-            if prose and len(t) > 40 and not _CONSENT.search(t):
+            if re.search(r"[a-z]{2}[.!?](?:\s|$)", t) and len(t) > 40 and not _CONSENT.search(t):
                 flag(how, t, "other", "Left out text invisible to human readers")
         elif len(t) > 60:
             collapsed.append(t)
@@ -176,7 +176,7 @@ def page_state(p, page):
     """(state, warning) with state in login, partial, missing, empty or None."""
     body = main_text(p)
     n = len(body)
-    pw = any(i.attrs.get("type", "").lower() == "password" for f in p.forms for i in f.iter("input"))
+    pw = p.password
     head = f"{p.title} {p.h1}"
     gate = _GATE.search(body)
     if gate and n > 250 and re.search(r"required$|only$", gate.group(0), re.I):
@@ -200,7 +200,7 @@ def page_state(p, page):
                                                   " What is missing is locked, not empty.")
     if _MISSING.search(head) and n < 1500 or n < 600 and _MISSING.search(body[:400]):
         return "missing", _warn("not_found", f"The site answers HTTP {page.status} but this is a \"not found\" page: \"{clip(p.h1 or p.title, 100)}\".")
-    if n < 80 and not any(b.type in ("table", "chart") for b in p.blocks):
+    if n < (80 if p.scripts else 15) and not any(b.type in ("table", "chart") for b in p.blocks):
         return "empty", _warn("partial", "Almost no readable text in the page source; it is probably filled in by scripts. Do not read this as 'no results'.")
     return None, None
 

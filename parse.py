@@ -228,7 +228,7 @@ class Sheet:
         d = _decls(body)
         if not d:
             return
-        for sel in head.split(","):
+        for sel in re.split(r",(?![^()]*\))", head):        # not the commas inside :is(a, b)
             s = _selector(sel)
             if not s:
                 continue
@@ -382,7 +382,8 @@ class Parsed:
         self.title = self.h1 = self.lang = self.refresh = self.robots = self.site = self.canonical = ""
         self.meta, self.jsonld, self.state, self.links, self.blocks = {}, [], [], [], []
         self.hidden, self.comments, self.attr_text = [], [], []   # hidden: (how, text, in_ugc, stealth)
-        self.alternates, self.times, self.forms, self.scripts, self.css_links, self.noscript = [], [], [], [], [], []
+        self.alternates, self.times, self.scripts, self.css_links, self.noscript = [], [], [], [], []
+        self.password, self.search_box = False, ""
 
 
 UGC = re.compile(r"(?:^|[\s_-])(?:review|comment|reply|replies|testimonial|feedback|user-?post|guestbook|discussion|ugc|answer)s?(?:$|[\s_-]|\d)", re.I)
@@ -426,7 +427,7 @@ def parse(text, extra_css=""):
             rel = a.get("rel", "").lower()
             if "alternate" in rel and a.get("href") and "stylesheet" not in rel and not a.get("hreflang"):
                 p.alternates.append((a["href"], a.get("type", ""), a.get("title", "")))
-            elif "stylesheet" in rel and a.get("href"):
+            elif "stylesheet" in rel and a.get("href") and "print" not in a.get("media", ""):
                 p.css_links.append(a["href"])
             elif rel == "canonical":
                 p.canonical = a.get("href", "")
@@ -444,7 +445,11 @@ def parse(text, extra_css=""):
         elif n.tag == "style":
             css.append("".join(k for k in n.kids if isinstance(k, str)))
         elif n.tag == "form":
-            p.forms.append(n)
+            inputs = list(n.iter("input"))
+            p.password = p.password or any(i.attrs.get("type", "").lower() == "password" for i in inputs)
+            if not p.search_box and a.get("method", "get").lower() == "get":
+                p.search_box = next((i.attrs["name"] for i in inputs if i.attrs.get("type", "text").lower() in ("text", "search", "")
+                                     and i.attrs.get("name")), "")
     p.comments = [" ".join(c.split()) for c in b.comments if len(c.strip()) > 12]
     _Walk(p, Sheet("\n".join(css))).run(root)
     if not p.title:

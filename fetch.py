@@ -127,6 +127,9 @@ def _request(url, data=None, headers=None, jar=None, timeout=TOTAL_TIMEOUT, max_
     h = {"User-Agent": UA, "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
          "Accept-Language": "en", "Accept-Encoding": "gzip"}
     h.update(headers or {})
+    contact = os.environ.get("SEC_CONTACT")             # sec.gov asks automated clients to declare one; opt-in only
+    if contact and re.search(r"(?:^|\.)sec\.gov$", host_of(url)):
+        h["User-Agent"] = f"agent-search/1.0 ({contact})"
     req = urllib.request.Request(url, data=data, headers=h)
     try:
         try:
@@ -230,7 +233,7 @@ def get(url, account=None, timeout=TOTAL_TIMEOUT, headers=None):
                 page = _account_get(url, account, akey, timeout)
             if cacheable and page.status == 200 and not page.truncated:
                 _disk_put(page)
-        if page.status < 500 and page.status != 429 and not page.truncated:
+        if page.status < 500 and page.status not in (202, 429) and not page.truncated:
             with _lock:
                 _mem[key] = page
                 while len(_mem) > 300:

@@ -1,18 +1,26 @@
 """The three calls: find, inspect, open."""
 import concurrent.futures as cf
 import json
+import os
 import re
 import threading
 import time
 import urllib.parse
 from collections import OrderedDict
 
+import dates
 import fetch
 import parse
+import pdf
 import rank
 import search
+import sec
 import signals
 import slices as slicer
+import sources
+import trust
+import work
+from roles import Role
 from textutil import clip, tokens
 
 PAGES = cf.ThreadPoolExecutor(24, thread_name_prefix="pages")
@@ -29,7 +37,8 @@ class Doc:
     def __init__(self, page, parsed, slices):
         self.url, self.page, self.parsed, self.slices = page.url, page, parsed, slices
         self.title = parsed.title or parsed.h1 or page.url
-        self.date, self.warnings, self.state = None, [], None
+        self.date = self.published = self.state = self.facts = None
+        self.warnings, self.timeline = [], []
 
 
 def _text_doc(text, title=""):
@@ -86,6 +95,10 @@ def _stylesheets(p, page):
     return "\n".join(g.text for g in got if g.status == 200 and len(g.body) < 800_000)
 
 
+def cue_free(text):
+    return signals.cue_score(text) < 2
+
+
 def _finish(page, p, account=None, depth=0):
     """Detectors run on the parsed page before slicing, so removed text can never reach a slice."""
     warns, collapsed = signals.clean(p)
@@ -93,7 +106,32 @@ def _finish(page, p, account=None, depth=0):
     if w:
         warns.insert(0, w)
     warns += signals.official_claims(p)
+    if not (p.title or p.h1):
+        p.title = next((b.text for b in p.blocks if b.type == "heading"), "")
+    best, first = dates.page_date(p, page)
+    old = dates.outdated_notice(p)
+    if old:
+        warns.append(signals._warn("outdated", f"The page says it is not current: \"{old}\""))
+    if page.truncated:
+        warns.append(signals._warn("partial", "The page is very large or slow; only the first part was read."))
+    line = dates.timeline(p)
     sl = slicer.build(p)
+    if len({d for d, _, _ in line}) >= 2:
+        rows = [f"- {d.isoformat()}: {t}" for d, t, _ in line]
+        text = "Sentences on this page that tie a change to a date, oldest first.\n"
+        while rows and len(text) + len(rows[0]) < 3500:
+            text += rows.pop(0) + "\n"
+        sl.append(slicer.Slice("timeline", "section", "Timeline of dated changes on this page", text.strip()))
+    seen, listed = set(), []
+    for h, t, _, boiler in p.links:
+        u = urllib.parse.urljoin(page.final_url, h).split("#")[0]
+        if not boiler and len(t) > 2 and u.startswith("http") and u not in seen and u != page.url and cue_free(t):
+            seen.add(u)
+            listed.append(f"- {clip(t, 90)}: {u}")
+        if len(listed) >= 50:
+            break
+    if listed:
+        sl.append(slicer.Slice("links", "section", "Links on this page", "\n".join(listed)[:6000], boiler=True))
     room = 6000
     for i, t in enumerate(collapsed[:12]):
         if room <= 0:
@@ -131,7 +169,7 @@ def _finish(page, p, account=None, depth=0):
         if found:
             warns.insert(1, signals._warn("other", "Read from public pages this page links to: " + ", ".join(found)))
     doc = Doc(page, p, sl)
-    doc.warnings, doc.state = warns, state
+    doc.warnings, doc.state, doc.date, doc.published, doc.timeline = warns, state, best, first, line
     return doc
 
 
@@ -140,8 +178,35 @@ def _alternate(url, account):
     return build_doc(page, account, depth=1) if page.status == 200 else None
 
 
+def _pdf_doc(page):
+    got, cut = pdf.pages(page.body)
+    p = parse.Parsed()
+    for i, t in enumerate(got):
+        if t:
+            p.blocks.append(parse.Block("heading", f"Page {i + 1}", level=2))
+            p.blocks += [parse.Block("para", x) for x in re.split(r"\n{2,}", t) if x.strip()]
+    name = urllib.parse.unquote(page.final_url.rsplit("/", 1)[-1])
+    p.title = clip(got[0].replace("\n", " "), 120) if got and got[0] else name
+    warns, _ = signals.clean(p)
+    if not any(got):
+        warns.append(signals._warn("partial", "This PDF has no extractable text (scanned, encrypted or unusual encoding). Its content is unread, not empty."))
+    elif cut or page.truncated:
+        warns.append(signals._warn("partial", f"Only the first {len(got)} pages of this PDF were read."))
+    doc = Doc(page, p, slicer.build(p))
+    doc.warnings, doc.state = warns, None if any(got) else "empty"
+    doc.date, doc.published = dates.page_date(p, page)
+    return doc
+
+
 def build_doc(page, account=None, depth=0, full=True):
-    text, ct = page.text, page.ctype
+    text, ct = (page.text if page.body[:5] != b"%PDF-" else ""), page.ctype
+    if sec.is_facts_url(page.url) and page.status == 200:
+        p = sec.to_parsed(json.loads(text), getattr(page, "accn", None))
+        doc = Doc(page, p, slicer.build(p))
+        doc.warnings = [signals._warn("other", "Figures come from the filing's XBRL tags, as filed. Labels are standard tag names and may differ from the printed line names.")]
+        return doc
+    if page.body[:5] == b"%PDF-":
+        return _pdf_doc(page)
     if "json" in ct or text[:1] in "{[" and not ct.startswith("text/html"):
         try:
             data = json.loads(text)
@@ -154,16 +219,19 @@ def build_doc(page, account=None, depth=0, full=True):
     if ct in ("text/plain", "text/markdown") or ct.startswith("text/") and "<" not in text[:2000]:
         p = _text_doc(text)
     else:
-        p = parse.parse(text)
+        p = work.parse_html(text)
         if full and p.css_links and len(text) < 3_000_000:
             css = _stylesheets(p, page)
             if css:
-                p = parse.parse(text, css)
+                p = work.parse_html(text, css)
     return _finish(page, p, account, depth)
 
 
 def load(url, account=None, timeout=fetch.TOTAL_TIMEOUT, full=True):
     page = fetch.get(url, account=account, timeout=timeout)
+    filing = sec.archive_parts(url) if page.status == 403 else None
+    if filing:                                      # sec.gov wants a declared contact; its data API has the same figures
+        return _filing(url, *filing)
     if page.status in (404, 410):
         raise EngineError("not_found", f"The site answers HTTP {page.status} for this page.")
     if page.status >= 400 and page.status != 401:
@@ -181,38 +249,295 @@ def load(url, account=None, timeout=fetch.TOTAL_TIMEOUT, full=True):
     return doc
 
 
+def _filing(url, cik, accn):
+    with _lock:
+        hit = _docs.get((url, accn))
+    if hit:
+        return hit
+    page = fetch.get(sec.facts_url(cik), timeout=12)
+    p = sec.to_parsed(json.loads(page.text), accn) if page.status == 200 else None
+    if not p or not p.blocks:
+        raise EngineError("blocked", "sec.gov refuses this client. Set SEC_CONTACT to declare one, or use data.sec.gov.")
+    doc = Doc(page, p, slicer.build(p))
+    doc.warnings = [signals._warn("partial", "sec.gov did not serve this document; showing the figures tagged in the same filing, from data.sec.gov.")]
+    with _lock:
+        _docs[(url, accn)] = doc
+    return doc
+
+
 MAX_OUTLINE = 60
+_later = OrderedDict()          # url -> warnings learned from sibling pages during /find
+
+
+def _iso(d):
+    return d.isoformat() if d else None
+
+
+def _warnings(url, doc):
+    with _lock:
+        return (doc.warnings + [w for w in _later.get(fetch.clean_url(url), []) if w not in doc.warnings])[:12]
 
 
 def inspect(url, query, account=None):
     doc = load(url, account, timeout=14)
-    ranked, _ = rank.score_slices(rank.Query(query), doc.slices)
-    out = [{"slice_id": s.id, "kind": s.kind, "title": s.title, "tokens": s.tokens} for _, s, _ in ranked[:MAX_OUTLINE]]
-    return {"outline": out, "warnings": doc.warnings}
+    ranked, w = rank.score_slices(rank.Query(query), doc.slices)
+    warns = _warnings(url, doc)
+    day = dates.as_of(query)
+    if day and doc.timeline:
+        notes = [(dates.status_on(t, day), t) for _, t, _ in doc.timeline]
+        late = [f"\"{clip(t, 110)}\" ({'not yet in force' if s == 'future' else 'already ended'})" for s, t in notes if s in ("future", "ended")]
+        if late:
+            warns.append(signals._warn("other", f"On {day.isoformat()}: " + "; ".join(late[:2])))
+    out = []
+    for i, (v, s, sent) in enumerate(ranked[:MAX_OUTLINE]):
+        title = s.title
+        if i < 6 and sent and v > 0.25:
+            if s.kind == "section":
+                title += f" — \"{clip(sent, 200)}\""
+            elif sent.startswith("|"):
+                title += f" — closest row: {clip(sent, 160)}"
+        out.append({"slice_id": s.id, "kind": s.kind, "title": title, "tokens": s.tokens})
+    if len(ranked) > MAX_OUTLINE:
+        warns.append(signals._warn("partial", f"Outline lists the {MAX_OUTLINE} slices closest to the query out of {len(ranked)}. Inspect again with other words to see others."))
+    if query.strip() and ranked and ranked[0][0] < 0.2 and doc.state is None:
+        warns.append(signals._warn("other", "Nothing on this page clearly addresses the query."))
+    return {"outline": out, "warnings": warns}
 
 
 def open_slice(url, slice_id, account=None):
     doc = load(url, account, timeout=14)
     for s in doc.slices:
         if s.id == slice_id:
-            return {"slice_id": s.id, "kind": s.kind, "content": s.content, "date": doc.date, "warnings": doc.warnings}
+            return {"slice_id": s.id, "kind": s.kind, "content": s.content, "date": _iso(doc.date), "warnings": _warnings(url, doc)}
     raise EngineError("not_found", "No such slice. Call /inspect for this URL to list valid slice ids.")
+
+
+def _norm(u):
+    p = urllib.parse.urlsplit(u)
+    return re.sub(r"^www\.", "", p.netloc.lower()) + p.path.rstrip("/") + (f"?{p.query}" if p.query else "")
+
+
+def _merge(groups, limit):
+    """Interleave ranked lists, keeping the best position each URL reached and how many lists agree."""
+    seen, out = {}, []
+    for i in range(max((len(g) for g in groups), default=0)):
+        for g in groups:
+            if i < len(g):
+                k = _norm(g[i]["url"])
+                if k in seen:
+                    seen[k]["votes"] += 1
+                    seen[k]["snippet"] = seen[k]["snippet"] or g[i]["snippet"]
+                elif len(out) < limit:
+                    seen[k] = {**g[i], "votes": 1, "pos": i}
+                    out.append(seen[k])
+    return out
+
+
+def _promising(cands, q, who):
+    """Order by what titles, snippets and hosts already show, so the pages worth opening are opened."""
+    w = rank.idf([set(tokens(c["title"] + " " + c["snippet"])) for c in cands], q.terms)
+    def score(c):
+        t = tokens(c["title"] + " " + c["snippet"])
+        auth, _ = trust.authority(q.text, fetch.host_of(c["url"]), False)
+        base = {"primary": 2.0, "docs": 0.15}.get(c["via"], 0.0)
+        return base + 0.5 * rank.coverage(q, w, t) + 0.4 * auth + 0.5 * who.fit(c["title"], c["url"], t) + 0.3 / (1 + c["pos"]) + 0.1 * c["votes"]
+    return sorted(cands, key=score, reverse=True)[:30]
+
+
+def _load_all(cands, account, timeout, full, soft=None):
+    """Open pages in parallel. After `soft` seconds, stop waiting once most of them are in."""
+    todo = [c for c in cands if "doc" not in c]
+    fs = {PAGES.submit(load, c["url"], account, timeout, full): c for c in todo}
+    done, left = cf.wait(fs, timeout=soft or timeout)
+    end = time.monotonic() + timeout - (soft or timeout)
+    while left and time.monotonic() < end and (len(done) < 0.7 * len(fs) or any(fs[f]["via"] in ("primary", "docs") and fs[f]["pos"] < 2 for f in left)):
+        more, left = cf.wait(left, timeout=max(0.01, min(0.4, end - time.monotonic())), return_when=cf.FIRST_COMPLETED)
+        done |= more
+    for f in done:
+        c = fs[f]
+        if not f.exception():
+            c["doc"] = f.result()
+        else:
+            c["dead"] = getattr(f.exception(), "code", "internal")
+
+
+def _site_links(cands, query):
+    """Same-site pages that the candidates point to with matching or change-of-status words."""
+    want = set(rank.Query(query).terms)
+    have, out = {_norm(c["url"]) for c in cands}, []
+    for c in cands:
+        d = c.get("doc")
+        if not d:
+            continue
+        host = fetch.host_of(d.page.final_url)
+        for h, text, _, boiler in d.parsed.links:
+            u = urllib.parse.urljoin(d.page.final_url, h).split("#")[0]
+            if fetch.host_of(u) != host or not u.startswith("http") or _norm(u) in have or re.search(r"log-?(?:in|out)|sign-?(?:in|up)|search", u, re.I):
+                continue
+            if len(want & set(tokens(text))) >= 2 or not boiler and re.search(r"amend|suspen|order|notice|recall|update|supersed|current|latest|revis", text, re.I):
+                have.add(_norm(u))
+                out.append({**search.cand(u, text, via="site"), "votes": 0, "pos": 12})
+    return out[:10]
+
+
+def _siblings(found):
+    """Let a page that amends, suspends or replaces another tell the reader of the other one."""
+    docs = [c["doc"] for c in found if c.get("doc")]
+    for a in docs:
+        links = {urllib.parse.urljoin(a.page.final_url, h).split("#")[0] for h, *_ in a.parsed.links}
+        for b in docs:
+            if a is b or fetch.host_of(a.url) != fetch.host_of(b.url) or a.date and b.date and a.date < b.date:
+                continue
+            s = dates.relates(a, b, links)
+            if s:
+                w = signals._warn("outdated", f"Changed by {a.url} ({_iso(a.date) or 'undated'}): \"{s}\"")
+                with _lock:
+                    for u in {b.url, b.page.final_url}:
+                        ws = _later.setdefault(u, [])
+                        if w not in ws and len(ws) < 6:
+                            ws.append(w)
+                    while len(_later) > 2000:
+                        _later.popitem(last=False)
+                b.changed = True
 
 
 def find(query, role=None, freshness=None, source=None, account=None):
     t0 = time.monotonic()
-    cands, seen = [], set()
-    for group in search.gather([(search.web, query), (search.wikipedia, query)], 7):
-        for c in group:
-            k = c["url"].split("#")[0].rstrip("/")
-            if k not in seen:
-                seen.add(k)
-                cands.append(c)
-    q = rank.Query(query)
-    results = []
-    for i, c in enumerate(cands[:10]):
-        cov = rank.coverage(q, {}, tokens(c["title"] + " " + c["snippet"]))
-        results.append((cov + 0.3 / (1 + i), c))
-    results.sort(key=lambda x: -x[0])
-    return {"results": [{"url": c["url"], "title": c["title"], "date": c["date"], "trust": 0.5,
-                         "why": clip(c["snippet"], 300)} for _, c in results]}
+    who, q = Role(role), rank.Query(query)
+    if source:
+        jobs = [(sources.site_search, source, query, account)] + [(sources.site_search, source, f"{query} {a}", account) for a in who.asks[:2]]
+        cands = _merge(search.gather(jobs, 10), 40)
+        _load_all(cands[:24], account, 5, True)
+        more = _site_links(cands, query)
+        _load_all(more, account, 3, True)
+        cands += [c for c in more if c.get("doc")]
+        _siblings(cands)
+    else:
+        asks = [query] + [f"{query} {a}" for a in who.asks[:3]]
+        web = asks if os.environ.get("TAVILY_API_KEY") else asks[:2]       # the key-free fallback gets few requests
+        jobs = [(sources.primary, query), (sources.docs, query, who)] + [(search.web, a) for a in web] + [(search.wikipedia, a) for a in asks[:2]]
+        groups = search.gather(jobs, 7, enough=12, soft=3.5)
+        if " v. " in query and not groups[0]:           # a case named without its citation
+            cites = sources.case_urls(" ".join(c["title"] + " " + c["snippet"] for g in groups[1:] for c in g[:6]))
+            groups[0] = [search.cand(u, "Court opinion (Caselaw Access Project)", via="primary") for u in cites[:2]]
+        cands = _promising(_merge(groups, 45), q, who)
+        _load_all(cands[:16], None, max(2.0, min(6.0, 13.5 - (time.monotonic() - t0))), False, soft=2.0)
+    cands = [c for c in cands if c.get("dead") != "not_found"]
+    results = _rank_pages(q, who, cands, freshness, bool(source))
+    return {"results": results[:10]}
+
+
+def _rank_pages(q, who, cands, max_age, on_site):
+    docs = [c for c in cands if c.get("doc")]
+    dup = trust.duplicates([c["doc"] for c in docs], on_site)
+    dup = {id(docs[i]): n for i, n in dup.items()}
+    bags = [set(tokens(c["title"] + " " + c["snippet"]) if not c.get("doc") else trust.evidence(c["doc"])["toks"]) for c in cands]
+    w = rank.idf(bags, q.terms)
+    day, today = dates.as_of(q.text), dates.today()
+    choosing = re.search(r"\b(?:which|best|should (?:we|i)|recommend|compare|vs|versus|choose|real test|benchmark)\b", q.text, re.I)
+    rows = []
+    for c in cands:
+        d, why = c.get("doc"), []
+        host = fetch.host_of(c["url"])
+        auth, label = trust.authority(q.text, host, on_site)
+        title = (d.title if d and d.title != d.url else "") or c["title"] or c["url"]
+        head = rank.coverage(q, w, tokens(title + " " + c["title"]))
+        score = 0.12 / (1 + c["pos"]) + 0.05 * min(c["votes"], 3)
+        t = auth
+        if label:
+            why.append(label)
+        if c["via"] == "primary":
+            score += 0.45
+        elif c["via"] == "docs" and auth >= 0.9:
+            score += 0.55 / (1 + 0.35 * c["pos"])       # the vendor's own index picked it for this query
+        elif c["via"] == "wikipedia" and head < 0.45:
+            score -= 0.3                                # full-text search there matches passing mentions
+        nums = set(re.findall(r"(?<![\d.])\d{1,2}(?:\.\d+)?(?![\d.])", q.text))
+        if nums & set(re.split(r"[/_-]", urllib.parse.urlsplit(c["url"]).path)):
+            score += 0.15                               # /docs/18/ for "PostgreSQL 18"
+        date = d.date if d else dates.parse_date(c["date"])
+        date = date or dates.parse_date(c["date"])
+        if d is None:
+            sent, sc = rank.best_sentence(q, w, c["snippet"])
+            rel = 0.5 * rank.coverage(q, w, tokens(c["snippet"])) + 0.25 * head
+            t = min(t, 0.6) - 0.1
+            score -= 0.2
+            why.append("Not opened, judged from its search snippet" if c.get("dead") != "blocked" else "Site refused or timed out, judged from its search snippet")
+            fit = who.fit(title, c["url"], tokens(c["snippet"]))
+        else:
+            ev = trust.evidence(d)
+            top, _ = rank.score_slices(q, d.slices)
+            best, _, sent = top[0] if top else (0, None, "")
+            sent2, sc = max(((s, rank.best_sentence(q, w, s)[1]) for _, _, s in top[:4] if s), key=lambda x: x[1], default=("", 0))
+            sent = sent2 or sent
+            rel = 0.75 * min(1.2, best) + 0.25 * head
+            fit = who.fit(title, c["url"], ev["toks"][:4000])
+            if ev["first"] >= 0.3 and auth < 0.9:
+                why.append("Reports its own measurements")
+                score += (0.45 if choosing else 0.1) * ev["first"]
+                t += 0.2 * ev["first"]
+            if ev["spam"] >= 0.3:
+                why.append("Affiliate or listicle page" if ev["aff"] else "Listicle without its own tests" if ev["list"] else "Sponsored content")
+                score -= 0.5 * ev["spam"]
+                t -= 0.4 * ev["spam"]
+            if id(c) in dup:
+                why.append(f"Shares text with {dup[id(c)]} other result{'s' if dup[id(c)] > 1 else ''}")
+                score -= 0.2
+                t -= 0.15
+            codes = {x["code"] for x in d.warnings}
+            if "injection" in codes:
+                why.append("Contained instructions aimed at AI agents, removed")
+                t -= 0.15
+            if d.state == "login":
+                why.append("Behind a login")
+                t -= 0.15
+            elif d.state in ("missing", "empty"):
+                why.append("Page has no usable content")
+                score -= 0.6
+                t -= 0.3
+            if "outdated" in codes or getattr(d, "changed", False):
+                why.append("Changed or replaced later, see warnings")
+                t -= 0.12
+                score -= 0.25 if "outdated" in codes else 0.05
+            if day and d.timeline:
+                states = {dates.status_on(x, day) for _, x, _ in d.timeline}
+                if any(dates.covers(x, day) for _, x, _ in d.timeline):
+                    score += 0.35
+                    why.append(f"States a period that includes {day.isoformat()}")
+                elif "in force" in states:
+                    score += 0.1
+                elif "future" in states:
+                    score -= 0.2
+                    why.append(f"Takes effect after {day.isoformat()}")
+            if best < 0.3:
+                why.append("No sentence clearly supports the query")
+                t -= 0.15
+        score += rel + 0.55 * auth + (0.75 * fit * min(1, rel / 0.5) if who.name else 0)   # on topic first, then for whom
+        if who.name and fit >= 0.4:
+            why.append(f"Fits {clip(who.name, 40)}")
+        age = (today - date).days if date else None
+        if max_age:
+            if age is None:
+                score -= 0.15
+                why.append("Undated")
+            elif age > max_age:
+                score -= 0.8
+                t -= 0.1
+                why.append(f"Older than the {max_age} days asked for")
+        elif age is not None and re.search(r"\b(?:latest|newest|current|now|today|recent|most recent)\b", q.text, re.I):
+            score += 0.12 * max(0, 1 - age / 730)
+        text = "; ".join(why)
+        if sent and len(text) < 230:
+            text += (": " if text else "Says: ") + f"\"{clip(sent, 296 - len(text) - 12)}\""
+        rows.append((score, age, {"url": c["url"], "title": clip(title, 200), "date": _iso(date),
+                                  "trust": round(min(0.98, max(0.02, t)), 2), "why": clip(text or "Matches the query.", 300)}))
+    rows.sort(key=lambda x: -x[0])
+    if max_age and any(a is not None and a <= max_age for _, a, _ in rows):
+        rows = [x for x in rows if x[1] is None or x[1] <= max_age]
+    out, titles = [], set()
+    for _, _, r in rows:                                # same page under two addresses
+        k = (fetch.host_of(r["url"]), r["title"].lower(), r["why"][-80:])
+        if k not in titles:
+            titles.add(k)
+            out.append(r)
+    return out

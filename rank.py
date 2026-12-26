@@ -5,6 +5,9 @@ import re
 from textutil import query_terms, sentences, tokens
 
 
+_FILING = re.compile(r"for fiscal year (\d{4}) \(FY")
+
+
 class Query:
     def __init__(self, text, extra=()):
         self.text = text or ""
@@ -12,6 +15,9 @@ class Query:
         self.extra = [t for t in extra if t not in self.terms]
         seq = [t for t in tokens(self.text)]
         self.pairs = {(a, b) for a, b in zip(seq, seq[1:]) if a in self.terms and b in self.terms}
+        y = re.search(r"\b(?:FY|fiscal(?: year)?)\s?(20\d\d)\b", self.text, re.I) or re.search(r"\b(20\d\d)\b", self.text)
+        self.year = y.group(1) if y else None
+        self.flow = bool(re.search(r"\b(?:revenue|sales|net income|earnings|expenses?|cash flows?|operating income|per share)\b", self.text, re.I))
         self.wants_number = bool(re.search(
             r"\b(how (many|much)|total|amount|number|price|cost|rate|limit|maximum|minimum|count|percent|millions?|"
             r"population|goals?|medals?|size|inventor(y|ies)|assets)\b", self.text, re.I))
@@ -53,17 +59,25 @@ def score_slices(q, slices):
     out = []
     for i, (s, t) in enumerate(zip(slices, toks)):
         c = coverage(q, w, t)
-        sent, sc = best_sentence(q, w, s.content) if c else ("", 0.0)
+        body = s.content
+        if s.kind == "table":                       # quote a data row, not the caption or header
+            rows = [x for x in body.split("\n") if x.startswith("|")]
+            body = "\n".join(rows[2:] if len(rows) > 2 else rows)
+        sent, sc = best_sentence(q, w, body) if c else ("", 0.0)
         title = coverage(q, w, tokens(s.title))
         v = 0.45 * c + 0.4 * sc + 0.2 * title
         if s.kind == "table":
-            v = 0.7 * c + 0.2 * sc + 0.2 * title + (0.08 if q.wants_number and c else 0)
+            v = 0.7 * c + 0.2 * sc + 0.2 * title + (0.18 if q.wants_number and c else 0)
         if s.boiler:
             v *= 0.35
         if s.title.startswith("Syllabus"):
             v *= 0.6
-        if s.tokens < 12:
+        if s.tokens < 6:
             v *= 0.6
+        fy = _FILING.search(s.title)
+        if fy:                                      # same line items every year: the year asked for decides
+            v += (0.5 if q.year == fy.group(1) else 0) + (0.12 if "Balance sheet items" in s.title else -0.1 if "Other tagged" in s.title else 0)
+            v += 0.15 if q.flow and "Full-year" in s.title else 0
         out.append((v, -i, s, sent))
     out.sort(key=lambda x: (-x[0], -x[1]))
     return [(v, s, sent) for v, _, s, sent in out], w

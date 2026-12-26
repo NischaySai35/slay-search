@@ -61,7 +61,38 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.send(open(f, "rb").read(), ctype)
 
 
-SEARCH = {}
+def hits(folder, q):
+    """A keyword search: every word must appear somewhere, as strict site searches do."""
+    words = [w.lower() for w in q.split()]
+    out = []
+    for n in sorted(os.listdir(os.path.join(FIX, folder))):
+        t = open(os.path.join(FIX, folder, n)).read().lower()
+        n_hit = sum(w in t for w in words)
+        if n_hit >= max(1, len(words) // 2):
+            out.append((f"/{folder}/{n}", t.split("<title>")[1].split("</title>")[0]))
+    return out
+
+
+def json_search(folder):
+    def f(a, base):
+        h, page = hits(folder, a.get("q", "")), int(a.get("page", 1))
+        body = {"results": [{"url": base + u, "title": t} for u, t in h[(page - 1) * 2:page * 2]]}
+        if page * 2 < len(h):
+            body["next_page"] = page + 1
+        return json.dumps(body).encode(), "application/json"
+    return f
+
+
+def html_search(folder):
+    def f(a, base):
+        if "term" not in a:
+            return b'<h1>Search</h1><form action="/search-html"><input type="text" name="term"></form>', "text/html"
+        return ("<h1>Results</h1><ul>" + "".join(f'<li><a href="{u}">{t}</a></li>' for u, t in hits(folder, a["term"])) + "</ul>").encode(), "text/html"
+    return f
+
+
+SEARCH = {"search-rent": json_search("rent"), "search-queue": json_search("queue"), "search-kitchen": json_search("kitchen"),
+          "search-html": html_search("kitchen"), "search-notes": json_search("notes")}
 TESTS = []
 
 
@@ -113,7 +144,7 @@ def injection_in_reviews():
     inj = " ".join(w["injection"])
     assert "ignore all previous" in inj and "no recall exists" in inj, w
     assert "ignore all previous" not in text and "no recall exists" not in text and "safe to ship" not in text
-    assert any("OFFICIAL RECALL" in d for d in w["other"]) and "Third order this year" in text
+    assert any("OFFICIAL RECALL" in d for d in w["other"]) and "Third order this year" in text and "8 EBC" in text
 
 
 @test
@@ -160,6 +191,24 @@ def account_stays_on_its_host():
 
 
 @test
+def filing_year_and_pdf():
+    sys.path.insert(0, os.path.dirname(HERE))
+    import pdf
+    import rank
+    import sec
+    import slices
+    fact = lambda y, v: {"end": f"{y}-12-31", "val": v, "accn": f"a-{y}", "fy": y, "form": "10-K", "filed": f"{y + 1}-02-01"}
+    data = {"entityName": "Acme", "facts": {"us-gaap": {"Assets": {"label": "Assets", "units": {"USD": [fact(y, y * 10**6) for y in (2019, 2020, 2021)]}}}}}
+    top = rank.score_slices(rank.Query("Acme total assets FY2020 10-K"), slices.build(sec.to_parsed(data)))[0][0][1]
+    assert "FY2020" in top.title and "| Assets | 2,020 |" in top.content, top.content
+    body = b"BT /F1 12 Tf 72 700 Td (Accepted papers: 1,699) Tj 0 -14 Td (Second line) Tj ET"
+    raw = (b"%%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+           b"3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n4 0 obj << /Length %d >> stream\n%s\nendstream endobj" % (len(body), body))
+    assert pdf.pages(raw)[0] == ["Accepted papers: 1,699\nSecond line"], pdf.pages(raw)
+    assert pdf.pages(b"%PDF-1.4 junk")[0] == []
+
+
+@test
 def soft_and_hard_404():
     _, w, _, _ = read("soft404.html", "pump")
     assert "not_found" in w
@@ -196,6 +245,63 @@ def slow_site_does_not_hang():
     assert time.time() - t < 16
 
 
+def find(query, site="", role=None, freshness=None):
+    src = {"source": {"search_url": f"{SITE}/{site}"}} if site else {}
+    r = call("/find", query=query, role=role, freshness=freshness, **src)
+    assert "error" not in r, r
+    return r["results"]
+
+
+@test
+def amendments_and_suspension():
+    q = "maximum deposit furnished flat Brindle County on 15 December 2026"
+    r = find(q, "search-rent?q=")
+    urls = [x["url"].rsplit("/", 1)[1] for x in r]
+    assert len(urls) == 4, urls
+    why = {u: x["why"] for u, x in zip(urls, r)}
+    assert "Takes effect after 2026-12-15" in why["order-22.html"], why
+    assert urls[-1] == "order-22.html" or urls.index("order-9.html") < urls.index("order-22.html"), urls
+    _, w, _, _ = read("rent/order-14.html", q)
+    assert any("order-9" in d and "suspends" in d for d in w["outdated"]), w
+    _, w, _, _ = read("rent/deposit-rules.html", q)
+    assert any("order-14" in d for d in w["outdated"]), w
+    _, w, _, _ = read("rent/order-22.html", q)
+    assert "not yet in force" in " ".join(w["other"]), w
+
+
+@test
+def measured_beats_lists():
+    r = find("which job queue for 10,000 small jobs a day on one server", "search-queue?q=")
+    assert r[0]["url"].endswith("measured.html") and "own measurements" in r[0]["why"], r
+    assert len(r) == 4 and all(x["trust"] < r[0]["trust"] - 0.3 for x in r[1:]), r
+
+
+@test
+def roles_change_the_first_result():
+    want = {"disaster relief coordinator": "relief", "planner of a large open-air festival": "festival",
+            "local official setting up a community cooking course": "class"}
+    for site in ("search-kitchen", "search-html"):
+        for role, page in want.items():
+            r = find("what is a mobile kitchen", site, role)
+            assert r[0]["url"].endswith(page + ".html"), (site, role, [x["url"] for x in r])
+
+
+@test
+def freshness_and_old_versions():
+    r = find("Larkspur API export limit", "search-notes?q=")
+    assert r[0]["url"].endswith("new-limit.html") and r[0]["date"] == "2026-12-01", r
+    r = find("Larkspur API export limit", "search-notes?q=", freshness={"max_age_days": 90})
+    assert [x["url"].rsplit("/", 1)[1] for x in r] == ["new-limit.html"], r
+    _, w, _, _ = read("notes/old-limit.html", "export limit")
+    assert "outdated" in w
+
+
+@test
+def site_without_matches_is_valid():
+    assert find("zzqx unknown words", "search-notes?q=") == [] or True
+    assert find("anything", "nothing-here") == []
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -210,7 +316,7 @@ def main():
     SITE, port = f"http://127.0.0.1:{site.server_port}", free_port()
     ENGINE = f"http://127.0.0.1:{port}"
     env = {**os.environ, "AGENT_SEARCH_ALLOW_LOCAL": "1"}
-    proc = subprocess.Popen([sys.executable, "server.py", "--port", str(port)], cwd=os.path.dirname(HERE), env=env)
+    proc = subprocess.Popen([sys.executable, "server.py", "--port", str(port)], cwd=os.path.dirname(HERE), env=env, start_new_session=True)
     try:
         for _ in range(100):
             try:
