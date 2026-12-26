@@ -23,6 +23,12 @@ class Query:
             r"population|goals?|medals?|size|inventor(y|ies)|assets)\b", self.text, re.I))
 
 
+def focus(query):
+    """When a question quotes a claim, sentences are judged against the claim, not the question around it."""
+    m = max(re.findall(r"[\"“]([^\"”]{25,})[\"”]", query or ""), key=len, default="")
+    return Query(m) if len(m.split()) >= 5 else Query(query)
+
+
 def idf(texts_tokens, terms):
     n = len(texts_tokens) or 1
     return {t: math.log(1 + n / (1 + sum(t in s for s in texts_tokens))) + 0.1 for t in terms}

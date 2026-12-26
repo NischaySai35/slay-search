@@ -42,6 +42,31 @@ def query_terms(text):
     return out or list(dict.fromkeys(stem(w) for w in words))
 
 
+_CHAT = set("""answer cite quote state report identify start follow label resolve calculate compute separate each amount amounts
+label exact sentence supported contradicted filing brief claim cites overall listed called official does backs back most
+rather instead only both either find found name names named year years number numbers respectively calendar difference""".split())
+
+
+def condense(query, limit=9):
+    """Search words for a long question: names and numbers first, then the other content words, in reading order."""
+    words = re.findall(r"[^\W_][\w.'’&-]*", query)
+    if len(words) <= 11:
+        return query
+    keep, seen = [], set()
+    first = {m.end() for m in re.finditer(r"(?:^|[.?!:]\s+)(?=\w)", query)}
+    pos = 0
+    for i, w in enumerate(words):
+        pos = query.index(w, pos)
+        w2 = re.sub(r"['’]s$|[.'’-]+$", "", w)
+        low = w2.lower()
+        if low not in seen and low not in STOP and low not in _CHAT and (len(w2) > 2 or w2[:1].isdigit() or w2.isupper()):
+            seen.add(low)
+            strong = (w2[0].isupper() and pos not in first) or any(c.isdigit() for c in w2)
+            keep.append((not strong, i, w2))
+        pos += len(w)
+    return " ".join(w for _, _, w in sorted(sorted(keep)[:limit], key=lambda x: x[1]))
+
+
 _ABBR = re.compile(r"(?:\b(?:v|vs|no|nos|mr|mrs|ms|dr|st|inc|co|corp|ltd|u\.s|e\.g|i\.e|cir|id|cf|sec|art|jr|sr|supp|ed|al"
                    r"|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|[a-z])\.)$", re.I)
 

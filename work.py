@@ -1,10 +1,10 @@
 """Parsing large pages in worker processes, so parallel calls do not queue behind one interpreter lock."""
 import concurrent.futures as cf
-import ctypes
 import multiprocessing as mp
 import os
 import signal
 import threading
+import time
 
 import parse
 
@@ -12,24 +12,36 @@ BIG = 60_000
 _pool, _lock = None, threading.Lock()
 
 
-def _init():
+def _init(server):
+    """Workers must never outlive the server, however it ends."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    try:
-        ctypes.CDLL(None).prctl(1, signal.SIGKILL)      # PR_SET_PDEATHSIG: never outlive the server
-    except (OSError, AttributeError):
-        pass
+
+    def watch():
+        while True:
+            time.sleep(1)
+            try:
+                os.kill(server, 0)
+            except OSError:
+                os._exit(0)
+    threading.Thread(target=watch, daemon=True).start()
 
 
 def start():
     global _pool
     with _lock:
         if _pool is None:
+            os.environ.setdefault("PYTHONWARNINGS", "ignore::UserWarning:multiprocessing.resource_tracker")
             ctx = mp.get_context("forkserver")
             ctx.set_forkserver_preload(["parse"])
-            _pool = cf.ProcessPoolExecutor(max(2, min(6, (os.cpu_count() or 2) - 1)), mp_context=ctx, initializer=_init)
+            _pool = cf.ProcessPoolExecutor(max(2, min(6, (os.cpu_count() or 2) - 1)), mp_context=ctx, initializer=_init, initargs=(os.getpid(),))
             for _ in range(6):
                 _pool.submit(parse.parse, "<p>warm</p>")
     return _pool
+
+
+def stop():
+    if _pool is not None:
+        _pool.kill_workers()
 
 
 def parse_html(text, css=""):

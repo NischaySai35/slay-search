@@ -2,6 +2,7 @@
 import argparse
 import concurrent.futures as cf
 import json
+import os
 import signal
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -119,6 +120,14 @@ class Handler(BaseHTTPRequestHandler):
             self.fail(200, "internal", "Unexpected failure.")
 
 
+def _quit(*_):
+    """Stop now: neither the workers nor downloads in flight are worth waiting for."""
+    try:
+        work.stop()
+    finally:
+        os._exit(0)
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128
@@ -129,5 +138,5 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=8787)
     srv = Server(("127.0.0.1", ap.parse_args().port), Handler)
     work.start()
-    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    signal.signal(signal.SIGTERM, _quit)
     srv.serve_forever()

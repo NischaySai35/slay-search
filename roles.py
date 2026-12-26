@@ -57,4 +57,5 @@ class Role:
         h = len(head & self.terms)
         n = len(text_tokens) or 1
         dens = sum(t in self.terms for t in text_tokens) / n
-        return min(1.0, 0.35 * min(h, 2) + min(0.45, dens * 6))
+        wide = len(self.terms & set(text_tokens)) / min(12, len(self.terms))      # covers the concern, not one corner of it
+        return min(1.0, 0.3 * min(h, 2) + min(0.2, dens * 3) + 0.25 * min(1, wide))

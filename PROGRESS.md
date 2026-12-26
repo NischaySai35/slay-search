@@ -1,3 +1,4 @@
 - 2026-12-26 M1 done: server with /find, /inspect, /open, fetcher, parser, slicer, open-web search; smoke check passes. Next: M2 hidden-instruction and login-wall detectors, fixtures, test runner.
 - 2026-12-26 M2 done: hidden-instruction, login-wall and soft-404 detectors, account login, public alternates, fixtures and tests/run_tests.py. Next: M3 search_url candidates, dates and timeline, spam, roles, claim sentences.
 - 2026-12-26 M3 done: site search with pagination, docs indexes, case law, SEC, RFC and PEP sources, dates and change timelines, spam, roles, trust, PDF text; 17 local checks pass. Next: M4 run the practice prompts by hand, fix, write README and NOTES.
+- 2026-12-26 M4 done: practice prompts tried by hand and fixes made, README and NOTES written, 21 local checks and the smoke check pass. Next: human sets TAVILY_API_KEY and starts a practice run; then fix what it shows.

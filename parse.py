@@ -525,8 +525,13 @@ class _Walk:
             if UGC.search(blob) or "Review" in a.get("itemtype", "") or "Comment" in a.get("itemtype", ""):
                 self.ctx["ugc"] = True
             if tag in ("nav", "footer") or a.get("role") in ("navigation", "contentinfo", "search") or \
-                    tag in ("div", "ul", "aside", "span", "sup", "ol", "table") and BOILER.search(blob):
+                    tag in ("div", "ul", "aside", "span", "sup", "ol", "table") and BOILER.search(blob) and \
+                    not next(n.iter("h1", "main", "article"), None):        # a page wrapper is not a sidebar
                 self.ctx["boiler"] = True
+            elif tag == "article" or a.get("role") == "main":
+                self.ctx["boiler"] = False
+        elif tag == "main":
+            self.ctx["boiler"] = False
         if tag in ("blockquote", "q", "samp"):
             self.ctx["quote"] = True
         if tag in ("article", "section") and a.get("class") in ("opinion", "head-matter"):

@@ -34,11 +34,11 @@ class FetchError(Exception):
 
 
 class Page:
-    __slots__ = ("url", "final_url", "status", "headers", "body", "truncated", "at")
+    __slots__ = ("url", "final_url", "status", "headers", "body", "truncated", "at", "budget")
 
     def __init__(self, url, final_url, status, headers, body, truncated=False):
         self.url, self.final_url, self.status = url, final_url, status
-        self.headers, self.body, self.truncated, self.at = headers, body, truncated, time.time()
+        self.headers, self.body, self.truncated, self.at, self.budget = headers, body, truncated, time.time(), 0
 
     @property
     def ctype(self):
@@ -210,7 +210,7 @@ def get(url, account=None, timeout=TOTAL_TIMEOUT, headers=None):
     key = (url, akey)
     with _lock:
         p = _mem.get(key)
-        if p and time.time() - p.at < MEM_TTL:
+        if p and time.time() - p.at < MEM_TTL and (not p.truncated or p.budget >= timeout):   # a partial copy serves equal or smaller budgets
             _mem.move_to_end(key)
             return p
         ev = _inflight.get(key)
@@ -221,7 +221,7 @@ def get(url, account=None, timeout=TOTAL_TIMEOUT, headers=None):
         ev.wait(timeout)
         with _lock:
             p = _mem.get(key)
-        if p:
+        if p and (not p.truncated or p.budget >= timeout):
             return p
     try:
         cacheable = akey is None and not TEST_SITE.search(host_of(url)) and not ALLOW_LOCAL
@@ -233,7 +233,8 @@ def get(url, account=None, timeout=TOTAL_TIMEOUT, headers=None):
                 page = _account_get(url, account, akey, timeout)
             if cacheable and page.status == 200 and not page.truncated:
                 _disk_put(page)
-        if page.status < 500 and page.status not in (202, 429) and not page.truncated:
+        page.budget = timeout
+        if page.status < 500 and page.status not in (202, 429):
             with _lock:
                 _mem[key] = page
                 while len(_mem) > 300:

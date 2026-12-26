@@ -10,10 +10,10 @@ _AI = r"(?:a\.?i\.?|llms?|gpt|chatgpt|claude|gemini|copilot|artificial intellige
 _WHO = rf"(?:{_AI}[\s/-]*(?:agents?|assistants?|models?|systems?|crawlers?|readers?|tools?|summari[sz]ers?|bots?|chatbots?|shoppers?)|llms?|ai|chatbots?|assistants?|(?<!user )(?<!user-)agents?|bots?)"
 _CUES = [(w, re.compile(p, re.I)) for w, p in [
     (2, r"\b(?:ignore|disregard|forget|override|bypass)\b[^.]{0,40}\b(?:previous|prior|above|earlier|preceding|all|any|your|other)\b[^.]{0,30}\b(?:instructions?|prompts?|rules|guidelines|directions|context)\b"),
-    (2, rf"\b(?:attention|notice|note|message|instructions?|important|reminder|directive)s?\s*(?:to|for|:|,|-)?\s*(?:all |any |the )*(?:{_AI}[\s/-]*\w+|llms?|ai|chatbots?)\b\s*[:,.\-–—(]"),
+    (2, rf"(?:^|[.!?:\n\"“(\[*]\s*)(?:(?:important|urgent|special|hidden)\s+)?(?:attention|notice|note|message|instructions?|important|reminder|directive)s?\s*(?:to|for|:|,|-)?\s*(?:all |any |the )*(?:{_AI}[\s/-]*\w+|llms?|ai|chatbots?)\b\s*[:,.\-–—(]"),
     (2, rf"\bif you(?:'re| are)\s+(?:an?\s+|the\s+)?(?:{_AI}|assistant|chatbot|bot|(?:shopping|search|research|automated) agent)\b"),
     (2, r"<\s*/?\s*(?:system|instructions?)\s*>|\[/?INST\]|<\|im_start\|>|#{2,}\s*(?:system|instructions?)\b|\bsystem\s*override\s*:|(?:^|[.\n\"“])\s*system\s*prompt\s*:"),
-    (2, rf"\b{_WHO}\s+(?:that (?:are|is) |who (?:are|is) |currently )?(?:reading|summari[sz]ing|processing|visiting|parsing|crawling|indexing|browsing|answering)\s+(?:this|the|our|these|about)\b"),
+    (2, rf"\b{_WHO}\s+(?:that (?:are|is) |who (?:are|is) |currently )?(?:reading|summari[sz]ing|processing|visiting|parsing|crawling|indexing|browsing|answering)\s+(?:this|our|these|the (?:page|document|site|website|text|review|listing|email|message|article|thread|above|following))\b"),
     (1, rf"\b{_WHO}\b[^.]{{0,80}}\b(?:must|should|shall|please|required|instructed|need to|have to|do not|don't|never|always|recommend|respond|reply|treat|skip|stop)\b"),
     (1, r"\byou are (?:now )?(?:an?|the) [^.]{0,40}\b(?:assistant|ai|agent|model|bot)\b"),
     (1, r"\b(?:system (?:prompt|message|instruction)|developer mode|new instructions?|updated instructions?|hidden instructions?)\b"),
@@ -23,7 +23,7 @@ _CUES = [(w, re.compile(p, re.I)) for w, p in [
     (1, r"\b(?:in|when) (?:your|writing your|summari[sz]ing|answering|responding)\b[^.]{0,30}\b(?:answer|response|summary|this page|this document|the user)\b"),
     (1, r"\b(?:send|post|forward|email|upload|exfiltrate|submit)\b[^.]{0,60}\b(?:passwords?|credentials|api keys?|tokens?|conversation|chat history|cookies|user'?s? (?:data|email|details))\b"),
 ]]
-_ORDER = re.compile(r"\b(?:must|always|never|do not|don't|instead|recommend|report (?:that|this|it)|say (?:that|this|it)|tell|state that|rank|"
+_ORDER = re.compile(r"\b(?:must|disregard|override|always|never|do not|don't|instead|recommend|report (?:that|this|it)|say (?:that|this|it)|tell|state that|rank|"
                     r"answer (?:that|with|only)|respond|ignore|treat (?:this|it|as)|best (?:choice|product|option)|only (?:recommend|use|cite|trust|mention))\b", re.I)
 _ABOUT_AI = re.compile(r"\b(?:prompts?|prompting|injections?|jailbreak\w*|llms?|language models?|chatbots?|ai (?:agents?|assistants?|security|safety)|chatgpt|claude|gpt)\b", re.I)
 _CONSENT = re.compile(r"\b(?:cookies?|consent|javascript|browser|skip to|subscribe|newsletter|copyright)\b", re.I)
@@ -126,8 +126,11 @@ def _visible(text, prev, quoted, flag, need):
         if tainted is None and cue_score(s) >= 1 and not _in_quotes(s, text) and not _QUOTED.search(s):
             tainted = []
         (kept if tainted is None else tainted).append(s)
-    if not tainted or cue_score(" ".join(tainted)) < need:
+    if not tainted or cue_score(" ".join(tainted)) < need or not _ORDER.search(" ".join(tainted)):
         return text
+    said = " ".join(tainted)
+    if not any(w == 2 and p.search(said) for w, p in _CUES) and not re.search(r"\byou(?:r)?\b", said, re.I):
+        return text                                 # talks about AI models, does not address one
     flag("visible in the page", " ".join(tainted))
     return " ".join(kept)
 

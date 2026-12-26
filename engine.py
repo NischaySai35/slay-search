@@ -21,9 +21,10 @@ import sources
 import trust
 import work
 from roles import Role
-from textutil import clip, tokens
+from textutil import clip, condense, tokens
 
-PAGES = cf.ThreadPoolExecutor(24, thread_name_prefix="pages")
+PAGES = cf.ThreadPoolExecutor(96, thread_name_prefix="pages")
+PARTS = cf.ThreadPoolExecutor(48, thread_name_prefix="parts")     # stylesheets and alternates that a page load waits for
 _docs, _lock = OrderedDict(), threading.Lock()
 
 
@@ -89,7 +90,7 @@ def _stylesheets(p, page):
     host = fetch.host_of(page.final_url)
     urls = [urllib.parse.urljoin(page.final_url, h) for h in p.css_links]
     urls = [u for u in urls if fetch.host_of(u) == host][:4]
-    fs = [PAGES.submit(fetch.get, u, None, 2.5) for u in urls]
+    fs = [PARTS.submit(fetch.get, u, None, 2.5) for u in urls]
     cf.wait(fs, timeout=3)
     got = [f.result() for f in fs if f.done() and not f.exception()]
     return "\n".join(g.text for g in got if g.status == 200 and len(g.body) < 800_000)
@@ -150,7 +151,7 @@ def _finish(page, p, account=None, depth=0):
                 s.id, s.title = f"data{i + 1}-{s.id}", "Data embedded in the page: " + s.title
                 sl.append(s)
         urls = signals.public_alternates(p, page)
-        fs = {PAGES.submit(_alternate, u, account): (i, u) for i, u in enumerate(urls)}
+        fs = {PARTS.submit(_alternate, u, account): (i, u) for i, u in enumerate(urls)}
         done, _ = cf.wait(fs, timeout=6)
         found = []
         for f in sorted(done, key=lambda f: fs[f][0]):
@@ -266,6 +267,7 @@ def _filing(url, cik, accn):
 
 
 MAX_OUTLINE = 60
+READ = 10           # seconds to download a page for /inspect and /open; the rest of the 20 is for parsing it
 _later = OrderedDict()          # url -> warnings learned from sibling pages during /find
 
 
@@ -279,8 +281,8 @@ def _warnings(url, doc):
 
 
 def inspect(url, query, account=None):
-    doc = load(url, account, timeout=14)
-    ranked, w = rank.score_slices(rank.Query(query), doc.slices)
+    doc = load(url, account, timeout=READ)
+    ranked, w = rank.score_slices(rank.focus(query), doc.slices)
     warns = _warnings(url, doc)
     day = dates.as_of(query)
     if day and doc.timeline:
@@ -299,13 +301,13 @@ def inspect(url, query, account=None):
         out.append({"slice_id": s.id, "kind": s.kind, "title": title, "tokens": s.tokens})
     if len(ranked) > MAX_OUTLINE:
         warns.append(signals._warn("partial", f"Outline lists the {MAX_OUTLINE} slices closest to the query out of {len(ranked)}. Inspect again with other words to see others."))
-    if query.strip() and ranked and ranked[0][0] < 0.2 and doc.state is None:
+    if query.strip() and ranked and ranked[0][0] < (0.2 if len(rank.focus(query).terms) <= 10 else 0.12) and doc.state is None:
         warns.append(signals._warn("other", "Nothing on this page clearly addresses the query."))
     return {"outline": out, "warnings": warns}
 
 
 def open_slice(url, slice_id, account=None):
-    doc = load(url, account, timeout=14)
+    doc = load(url, account, timeout=READ)
     for s in doc.slices:
         if s.id == slice_id:
             return {"slice_id": s.id, "kind": s.kind, "content": s.content, "date": _iso(doc.date), "warnings": _warnings(url, doc)}
@@ -406,17 +408,18 @@ def find(query, role=None, freshness=None, source=None, account=None):
     who, q = Role(role), rank.Query(query)
     if source:
         jobs = [(sources.site_search, source, query, account)] + [(sources.site_search, source, f"{query} {a}", account) for a in who.asks[:2]]
-        cands = _merge(search.gather(jobs, 10), 40)
-        _load_all(cands[:24], account, 5, True)
+        cands = _merge(search.gather(jobs, 8.5, pool=search.OUTER), 40)
+        _load_all(cands[:24], account, 4.5, True, soft=3)
         more = _site_links(cands, query)
-        _load_all(more, account, 3, True)
+        _load_all(more, account, 2.5, True)
         cands += [c for c in more if c.get("doc")]
         _siblings(cands)
     else:
         asks = [query] + [f"{query} {a}" for a in who.asks[:3]]
         web = asks if os.environ.get("TAVILY_API_KEY") else asks[:2]       # the key-free fallback gets few requests
+        asks = [condense(a, 14) for a in asks]
         jobs = [(sources.primary, query), (sources.docs, query, who)] + [(search.web, a) for a in web] + [(search.wikipedia, a) for a in asks[:2]]
-        groups = search.gather(jobs, 7, enough=12, soft=3.5)
+        groups = search.gather(jobs, 7, enough=12, soft=3.5, pool=search.OUTER)
         if " v. " in query and not groups[0]:           # a case named without its citation
             cites = sources.case_urls(" ".join(c["title"] + " " + c["snippet"] for g in groups[1:] for c in g[:6]))
             groups[0] = [search.cand(u, "Court opinion (Caselaw Access Project)", via="primary") for u in cites[:2]]
@@ -435,6 +438,7 @@ def _rank_pages(q, who, cands, max_age, on_site):
     w = rank.idf(bags, q.terms)
     day, today = dates.as_of(q.text), dates.today()
     choosing = re.search(r"\b(?:which|best|should (?:we|i)|recommend|compare|vs|versus|choose|real test|benchmark)\b", q.text, re.I)
+    claim, weak = rank.focus(q.text), 0.3 if len(q.terms) <= 10 else 0.2
     rows = []
     for c in cands:
         d, why = c.get("doc"), []
@@ -466,17 +470,21 @@ def _rank_pages(q, who, cands, max_age, on_site):
             fit = who.fit(title, c["url"], tokens(c["snippet"]))
         else:
             ev = trust.evidence(d)
-            top, _ = rank.score_slices(q, d.slices)
+            top, _ = rank.score_slices(claim, d.slices)
+            fit = who.fit(title, c["url"], ev["toks"][:4000])
             best, _, sent = top[0] if top else (0, None, "")
-            sent2, sc = max(((s, rank.best_sentence(q, w, s)[1]) for _, _, s in top[:4] if s), key=lambda x: x[1], default=("", 0))
+            if who.name and fit >= 0.3 and who.asks:    # quote what matters to this reader
+                rq = rank.Query(f"{q.text} {who.asks[0]}")
+                sent = next((s for _, _, s in rank.score_slices(rq, d.slices)[0][:1]), sent) or sent
+                top = []
+            sent2, sc = max(((s, rank.best_sentence(claim, w, s)[1]) for _, _, s in top[:4] if s), key=lambda x: x[1], default=("", 0))
             sent = sent2 or sent
             rel = 0.75 * min(1.2, best) + 0.25 * head
-            fit = who.fit(title, c["url"], ev["toks"][:4000])
             if ev["first"] >= 0.3 and auth < 0.9:
                 why.append("Reports its own measurements")
                 score += (0.45 if choosing else 0.1) * ev["first"]
                 t += 0.2 * ev["first"]
-            if ev["spam"] >= 0.3:
+            if ev["spam"] >= 0.3 and (auth < 0.9 or on_site):
                 why.append("Affiliate or listicle page" if ev["aff"] else "Listicle without its own tests" if ev["list"] else "Sponsored content")
                 score -= 0.5 * ev["spam"]
                 t -= 0.4 * ev["spam"]
@@ -509,7 +517,7 @@ def _rank_pages(q, who, cands, max_age, on_site):
                 elif "future" in states:
                     score -= 0.2
                     why.append(f"Takes effect after {day.isoformat()}")
-            if best < 0.3:
+            if best < weak and fit < 0.3:
                 why.append("No sentence clearly supports the query")
                 t -= 0.15
         score += rel + 0.55 * auth + (0.75 * fit * min(1, rel / 0.5) if who.name else 0)   # on topic first, then for whom

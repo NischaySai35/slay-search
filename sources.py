@@ -147,8 +147,8 @@ def site_search(search_url, query, account=None, max_pages=5):
             url = nxt
         return got, box
 
-    fs = [search.POOL.submit(run, _fill(search_url, a)) for a in asks]
-    cf.wait(fs, timeout=8)
+    fs = [search.INNER.submit(run, _fill(search_url, a)) for a in asks]
+    cf.wait(fs, timeout=5)
     box = None
     for f in fs:
         if f.done() and not f.exception():
@@ -157,8 +157,8 @@ def site_search(search_url, query, account=None, max_pages=5):
     if not out:                                         # wrong parameter name, or the endpoint wants single words
         tries = [_fill(search_url, words[0] if words else query, n) for n in dict.fromkeys([box or "q", "query", "s", "search"])]
         tries += [_fill(search_url, w) for w in sorted(words, key=len, reverse=True)[:3]] + [search_url]
-        fs = [search.POOL.submit(run, u) for u in dict.fromkeys(tries)]
-        cf.wait(fs, timeout=5)
+        fs = [search.INNER.submit(run, u) for u in dict.fromkeys(tries)]
+        cf.wait(fs, timeout=3)
         for f in fs:
             if f.done() and not f.exception():
                 take(f.result()[0])
@@ -201,8 +201,10 @@ def peps(query):
         titles = {n: set(tokens(d["title"])) for n, d in data.items()}
         for t in q:
             w[t] = 1 / (1 + sum(t in s for s in titles.values()))
-        scored = sorted(((sum(w[t] for t in q & s) * len(q & s), n) for n, s in titles.items()), reverse=True)
-        nums = [n for v, n in scored[:4] if v > 0]
+        done = re.search(r"\baccepted\b|\bfinal\b", query, re.I)
+        scored = sorted(((len(q & s) - 1.5 * bool(done and data[n]["status"] not in ("Accepted", "Final", "Active")), sum(w[t] for t in q & s), n)
+                         for n, s in titles.items()), reverse=True)
+        nums = [n for k, v, n in scored[:8] if v > 0 and k >= 1]
     return [cand(f"https://peps.python.org/pep-{int(n):04d}/", f"PEP {n} – {data[str(int(n))]['title']}",
                  f"Status: {data[str(int(n))]['status']}", via="primary") for n in nums if str(int(n)) in data]
 
@@ -302,7 +304,7 @@ def docs(query, who=None):
         extra = [u for u in dict.fromkeys(nested) if u not in listed][:3]
         listed.update(zip(extra, search.gather([(_links_of, u) for u in extra], 4)))
     scored, df, bag = {}, {}, {}
-    topic = set(want) - vendor
+    topic, asked = set(want) - vendor, set(re.findall(r"20\d\d", query))
     roots = {u for u in jobs if re.search(r"//[^/]+/(?:llms\.txt)?$", u)}
     for src, links in listed.items():
         for l, t in links:
@@ -325,6 +327,9 @@ def docs(query, who=None):
             name = tokens(t.split(" - ")[0])
             if scope & set(urllib.parse.urlsplit(l).path.lower().split("/")):
                 v *= 1.4
+            years = set(re.findall(r"20\d\d", f"{t} {l}"))
+            if years and asked:
+                v *= 1.6 if years & asked else 0.5
             v *= 0.4 + len([x for x in name if x in role or x in want]) / (len(name) or 1)      # "Limits" beats "Rate limiting binding"
             u = _human(l)
             scored[u] = max(scored.get(u, (0, ""))[0], v), t
@@ -333,7 +338,13 @@ def docs(query, who=None):
     vol = next((m.group(1) for c in out for m in [re.match(r"https://aclanthology\.org/volumes/([\w.-]+)/", c["url"])] if m), None)
     if vol and re.search(r"front ?matter|accept|preface|chairs?|statistics|how many", query, re.I):
         out.insert(0, cand(f"https://aclanthology.org/{vol}.0.pdf", "Front matter of the proceedings", "Preface, message from the program chairs, committees, accepted papers", via="docs"))
-    return [cand(u, "", "", via="docs") for u in pages[:3]] + out
+    index = [cand(u, "", "", via="docs") for u in pages[:4]]
+    if role:                                        # an index page is only a lead when it is about the reader's concern
+        fits = [c for c in index if {stem(x) for x in re.findall(r"[a-z]+", c["url"].lower())} & role]
+        return fits + out + [c for c in index if c not in fits]
+    if re.search(r"\b(?:releases?|released|versions?|newest|latest|dates?|shipped|series|stable)\b", query, re.I):
+        return index + out                          # release history lives on the index page itself
+    return out[:2] + index + out[2:]
 
 
 def primary(query):

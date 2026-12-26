@@ -11,9 +11,11 @@ import urllib.request
 
 import fetch
 import parse
-from textutil import clip
+from textutil import clip, condense
 
-POOL = cf.ThreadPoolExecutor(24, thread_name_prefix="search")
+# Two pools: a source running in OUTER may wait for lookups in INNER, never for its own pool.
+OUTER = cf.ThreadPoolExecutor(96, thread_name_prefix="source")
+INNER = cf.ThreadPoolExecutor(96, thread_name_prefix="lookup")
 
 
 def _strip(s):
@@ -74,8 +76,13 @@ def tavily(query):
 
 
 def wikipedia(query):
-    page = fetch.get("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
-        {"action": "query", "list": "search", "srsearch": clip(query, 280), "format": "json", "srlimit": 5}), timeout=5)
+    ask = condense(query)
+    while True:                                         # every word must match there, so drop words until something does
+        page = fetch.get("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+            {"action": "query", "list": "search", "srsearch": clip(ask, 280), "format": "json", "srlimit": 6}), timeout=4)
+        if json.loads(page.text).get("query", {}).get("search") or len(ask.split()) <= 2:
+            break
+        ask = " ".join(ask.split()[:-2]) if len(ask.split()) > 3 else " ".join(ask.split()[:2])
     return [cand("https://en.wikipedia.org/wiki/" + urllib.parse.quote(x["title"].replace(" ", "_"), safe="(),:'!/"),
                  x["title"] + " - Wikipedia", _strip(x.get("snippet")), via="wikipedia")
             for x in json.loads(page.text).get("query", {}).get("search", [])]
@@ -97,10 +104,10 @@ def web(query):
     return safe(ddg, query)
 
 
-def gather(jobs, timeout, enough=None, soft=None):
+def gather(jobs, timeout, enough=None, soft=None, pool=None):
     """Run [(fn, args...)] in parallel and keep what finishes in time, in job order.
     After `soft` seconds, stop waiting as soon as `enough` items are in."""
-    fs = [POOL.submit(safe, *j) for j in jobs]
+    fs = [(pool or INNER).submit(safe, *j) for j in jobs]
     end = time.monotonic() + timeout
     left = set(fs)
     if soft:
