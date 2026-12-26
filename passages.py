@@ -318,7 +318,7 @@ _UNIT = re.compile(r"[$€£]\s?\d|\d[\d,.]*\s?(?:[KMGT]i?B?\b|ms\b|s\b|min\w*|s
 
 def _firm(text):
     """0..2: whether a statement gives a figure, and says what it applies to."""
-    return bool(re.search(r"\d", text)) + bool(re.search(r"\d.*\bdefault\b|\bdefault\b.*\d", text, re.I)) + bool(re.search(r"\benforced\b|\beach\b.{0,60}\bother\b|\bto (?:en|de)crypt\b|\bencrypts?\b|\b(?:requests?|invocations?|operations)\b|\bincluded\b.*\badditional\b", text, re.I))
+    return bool(re.search(r"\d", text)) + bool(re.search(r"\d.*\bdefault\b|\bdefault\b.*\d", text, re.I)) + bool(re.search(r"\benforced\b|\beach\b.{0,60}\bother\b|\bto (?:en|de)crypt\b|\bencrypts?\b|\balways (?:provides?|encrypts?|encrypted|applies|uses?)\b|\b(?:requests?|invocations?|operations)\b|\bincluded\b.*\badditional\b", text, re.I))
 
 
 def _concerns(query, slices, facets, title):
@@ -358,7 +358,7 @@ def _concerns(query, slices, facets, title):
                 a, b = max(0, i - 2), min(len(us) - 1, i + 1)
                 while sum(len(x) for _, x in us[a:b + 1]) > 520 and b > a:
                     a, b = (a + 1, b) if a < i else (a, b - 1)
-                while b + 1 < len(us) and us[b + 1][1].startswith("- ") and sum(len(x) for _, x in us[a:b + 2]) < 520:
+                while b + 1 < len(us) and (us[b + 1][1].startswith("- ") or u.rstrip().endswith(":") and len(us[b + 1][1]) < 120) and sum(len(x) for _, x in us[a:b + 2]) < 520:
                     b += 1                              # the rest of a short list belongs with it
                 hits.append((base + (0.25 if f < first else 0.1) * firm + 0.2 * bool(own & set(tokens(u))) + 0.3 * (len(asked & set(tokens(" ".join(x for _, x in us[max(0, i - 5):i + 1])))) > 0), s, f"{a}-{b}", u))
         if hits:

@@ -845,6 +845,17 @@ def names_as_given_and_figures_in_digits():
     assert len(got) == 2 and "provides 1 million requests" in got[1][3] and "shirts" not in got[1][3], got
 
 
+@test
+def a_guarantee_comes_with_its_list():
+    engine, _, parse, passages, _, _, slices, _ = modules()
+    import roles
+    html = ("<h1>Data protection for Boxrun</h1><p>Boxrun always provides at-rest encryption for the following resources:</p><ul><li>Settings</li><li>Uploaded files</li><li>Queue records</li></ul>"
+            "<h2>Keys</h2><p>See the storage guide. You can optionally use a customer managed key to encrypt your settings. Logs also encrypt data by default.</p>")
+    sl = slices.build(parse.parse(html))
+    text = "\n".join(x[3] for x in passages._concerns("Boxrun launch review", sl, roles.Role("security").facets, "Data protection for Boxrun")[0])
+    assert "always provides at-rest encryption" in text and "Queue records" in text and "customer managed key" in text, text
+
+
 def main():
     with running():
         want = sys.argv[1] if len(sys.argv) > 1 else ""

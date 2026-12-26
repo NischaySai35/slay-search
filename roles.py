@@ -43,7 +43,7 @@ _FACETS = [
 # Tried when a product page says little on those: a database or a queue has other limits than a function runtime.
 _MORE = [
     (_FACETS[0][0], [r"[$€£]\s?\d[\d.,]*\s*(?:/|per\b|a\b|each\b)", r"\byou (?:only )?pay (?:only )?for\b|\b(?:billed|charged|pricing is (?:based|calculated))\b", r"\bdiscounts?\b.{0,60}\d+ ?%|\bup to (?:a )?\d+ ?%"]),
-    (_FACETS[1][0], [r"\bencrypt(?:s|ed|ion)\b.{0,80}\b(?:at rest|in transit|by default|AES|TLS)\b", r"\b(?:SOC ?[123]|ISO(?:/IEC)? ?27\d\d\d|HIPAA|PCI|FedRAMP|GDPR)\b",
+    (_FACETS[1][0], [r"\bencrypt(?:s|ed|ion)\b.{0,80}\b(?:at rest|in transit|by default|AES|TLS)\b|\b(?:at[- ]rest|in[- ]transit|server-side|default) encryption\b", r"\b(?:SOC ?[123]|ISO(?:/IEC)? ?27\d\d\d|HIPAA|PCI|FedRAMP|GDPR)\b",
                      r"\b(?:role-based|least[- ]privilege|multi-factor|two-factor|access control|audit logs?)\b"]),
     (_FACETS[2][0], [r"\b(?:maximum|max\.?|up to|at most|limited to|limit (?:of|is)|quota of|no (?:more|larger) than|cannot exceed|must not exceed)\b[^.|]{0,80}\b\d[\d,.]*",
                      r"\b(?:size|length|rate|throughput|connections?|requests?)\b[^.\n]{0,80}\b\d[\d,.]*\s?(?:[KMGT]i?B|bytes|per second|/s|characters)\b"]),
