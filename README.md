@@ -36,7 +36,7 @@ on disk for a day, and an older one is used only if every engine is down.
 
 1. **Candidates.** With `source.search_url`, the site's own search (JSON, HTML or RSS, any common parameter
    name, with pagination). Otherwise, records the query names come first: court opinions by citation, 10-K filings,
-   RFCs, PEPs, release series and conference proceedings. If one is found, only that source is returned.
+   RFCs, PEPs, WCAG, release series and conference proceedings. If one is found, only that source is returned.
    If not, web search, Wikipedia and the vendor's published docs index run in parallel.
 2. **Open and clean.** The most promising pages are fetched in parallel, parsed, and stripped of text humans cannot see.
 3. **Rank.** Relevance of the best slice, source type, evidence, spam, dates, then the reader's role.
@@ -55,6 +55,18 @@ on disk for a day, and an older one is used only if every engine is down.
 | 5. Old pages win | Extracts dates, flags pages that say they are outdated, builds a timeline of dated changes, and marks a page when a later one amends or suspends it. |
 | 6. Spam looks like an answer | Demotes affiliate pages, listicles and near-copies; promotes pages reporting their own measurements. |
 | 9. Same results for everyone | Turns the role into extra searches and a ranking signal. Roles it does not know speak through their own words. |
+
+## Results so far (26 December 2026)
+
+| Check | Result |
+| --- | --- |
+| Practice runs 1 to 5 on the hub | 12, 26, 41, 45 and 51 of 55 solved. Run 5: median 462 tokens a task, slowest reply 4.5 s |
+| Fresh questions, scored once on the finished engine | 19 of 23 first pieces held the fact (15 of 23 for the version before) |
+| Five older question sets, used for tuning | 26 of 28, 29 of 30, 28 of 30, 27 of 28 and 29 of 30 |
+| Unit and fixture checks | 48 of 48 |
+| Run 5's calls replayed twice | same `/find` and `/open` replies; `/inspect` the same when calls keep the grader's order |
+
+How each number was measured, and what still fails, is in [NOTES.md](NOTES.md).
 
 ## Files
 

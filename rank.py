@@ -17,7 +17,7 @@ class Query:
         shape = [t for t in self.terms if t not in ("row", "column", "entry", "entri")]     # how the answer is laid out, not what it is
         self.terms = shape if len(shape) >= 3 else self.terms
         self.extra = [t for t in extra if t not in self.terms]
-        for pat, short in ((r"goals? for\b", "gf"), (r"goals? (?:against|conceded)", "ga"), (r"goal difference", "gd")):      # how tables head such columns
+        for pat, short in ((r"goals? for\b", "gf"), (r"goals? (?:against|conceded)", "ga"), (r"goal difference", "gd"), (r"(?:table|standings|group|league)\b.*\bpoints", "pts")):      # how tables head such columns
             if re.search(r"\b" + pat, self.text, re.I):
                 self.terms.append(short)
         seq = [t for t in tokens(self.text)]

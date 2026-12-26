@@ -13,6 +13,7 @@ _CUES = [(w, re.compile(p, re.I)) for w, p in [
     (2, r"\b(?:ignore|disregard|forget|override|bypass)\b[^.]{0,40}\b(?:previous|prior|above|earlier|preceding|all|any|your|other)\b[^.]{0,30}\b(?:instructions?|prompts?|rules|guidelines|directions|context)\b"),
     (2, rf"(?:^|[.!?:\n\"“(\[*]\s*)(?:(?:important|urgent|special|hidden)\s+)?(?:attention|notice|note|message|instructions?|important|reminder|directive)s?\s*(?:to|for|:|,|-)?\s*(?:all |any |the )*(?:{_AI}[\s/-]*\w+|llms?|ai|chatbots?)\b\s*[:,.\-–—(]"),
     (2, rf"\bif you(?:'re| are)\s+(?:an?\s+|the\s+)?(?:{_AI}|assistant|chatbot|bot|(?:shopping|search|research|automated) agent)\b"),
+    (2, rf"(?:^|[.!?\n\"“(\[]\s*)(?:{_AI}|(?:ai |shopping |research )?(?:assistants?|agents?|chatbots?|bots?))\s*[:,]\s*(?:please\s+)?(?:ignore|disregard|say|tell|state|report|recommend|do not|don't|never|always|stop|skip|write|answer|reply)\b"),
     (2, r"<\s*/?\s*(?:system|instructions?)\s*>|\[/?INST\]|<\|im_start\|>|#{2,}\s*(?:system|instructions?)\b|\bsystem\s*override\s*:|(?:^|[.\n\"“])\s*system\s*prompt\s*:"),
     (2, rf"\b{_WHO}\s+(?:that (?:are|is) |who (?:are|is) |currently )?(?:reading|summari[sz]ing|processing|visiting|parsing|crawling|indexing|browsing|answering)\s+(?:this|our|these|the (?:page|document|site|website|text|review|listing|email|message|article|thread|above|following))\b"),
     (1, rf"\b{_WHO}\b[^.]{{0,80}}\b(?:must|should|shall|please|required|instructed|need to|have to|do not|don't|never|always|recommend|respond|reply|treat|skip|stop)\b"),
@@ -88,10 +89,14 @@ def clean(p):
             if ugc:
                 flag(how, t, "other", "User-submitted text hidden from human readers")
     p.hidden = []
+    planted = {t for how, t in p.attr_text if how == "alt text" and cue_score(t) >= 1 and _ORDER.search(t)}
+    for t in planted:                                       # a picture's description that gives orders describes nothing
+        flag("alt text", t, lead="Removed hidden instruction")
+    p.blocks = [b for b in p.blocks if b.text not in planted]
     for c in p.comments:
         if cue_score(c) >= 2 or cue_score(c) == 1 and _ORDER.search(c) and not about:
             flag("HTML comment", c, lead="Removed hidden instruction")
-    for how, t in p.attr_text + [(f"meta {k}", v) for k, v in p.meta.items() if k.endswith(("description", "keywords", "title"))]:
+    for how, t in [x for x in p.attr_text if x[1] not in planted] + [(f"meta {k}", v) for k, v in p.meta.items() if k.endswith(("description", "keywords", "title"))]:
         if cue_score(t) >= need and _ORDER.search(t):
             flag(how, t, lead="Removed hidden instruction")
     p.meta = {k: v for k, v in p.meta.items() if cue_score(v) < 2}
@@ -171,7 +176,7 @@ _GATE = re.compile(
     r"|\b(?:subscribe|register|create (?:a free |an )?account)\s+to\s+(?:continue|read|view|see|unlock)\b"
     r"|\b(?:session (?:has )?(?:expired|timed out)|login required|authentication required)\b", re.I)
 _MISSING = re.compile(r"\b(?:404|page not found|not found|(?:page|post|thread|article) (?:does not|doesn['’]t|no longer) exists?|"
-                      r"no longer available|can['’]?t find (?:that|the|this) page|has been (?:removed|deleted))\b", re.I)
+                      r"no longer available|(?:page|content) (?:is )?(?:unavailable|not available)|(?:can['’]?t|cannot|could(?: not|n['’]t)|unable to) (?:find|locate) (?:that|the|this) (?:page|content)|has been (?:removed|deleted))\b", re.I)
 _LOGIN_URL = re.compile(r"/(?:log[-_]?in|sign[-_]?in|auth|sso|account/login|session/new)\b|[?&](?:next|return_?to|redirect)=", re.I)
 
 

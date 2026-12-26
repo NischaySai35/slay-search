@@ -156,6 +156,8 @@ def site_search(search_url, query, account=None, max_pages=5):
         if f.done() and not f.exception():
             take(f.result()[0])
             box = box or f.result()[1]
+    if len(out) < 4 and len(words) > 3:                 # a strict search wants every word: ask for the topic alone
+        take(run(_fill(search_url, " ".join(words[:2])))[0])
     if not out:                                         # wrong parameter name, or the endpoint wants single words
         tries = [_fill(search_url, words[0] if words else query, n) for n in dict.fromkeys([box or "q", "query", "s", "search"])]
         tries += [_fill(search_url, w) for w in sorted(words, key=len, reverse=True)[:3]] + [search_url]
@@ -399,10 +401,15 @@ def docs(query, who=None):
     return out[:2] + index + out[2:]
 
 
+def w3c(query):
+    return [{**cand(f"https://www.w3.org/TR/WCAG{a}{b}/", f"Web Content Accessibility Guidelines (WCAG) {a}.{b}", via="primary"), "sure": 0.9}
+            for a, b in dict.fromkeys(re.findall(r"\bWCAG[\s-]?(\d)\.(\d)\b", query, re.I))][:2]
+
+
 def primary(query):
     """Known public records the query names by citation, number or filing."""
     out = []
-    for group in search.gather([(cases, query), (rfcs, query), (peps, query), (sec.candidates, query),
+    for group in search.gather([(cases, query), (rfcs, query), (w3c, query), (peps, query), (sec.candidates, query),
                                (releases.candidates, query), (releases.proceedings, query), (nobel.candidates, query)], 7):
         out += group
     return out

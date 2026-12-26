@@ -4,7 +4,7 @@
 next scene on a clean screen. Practise once: the scenes come in the order below. Keep any window with your email, keys, `.env` or
 the benchmark resume handle off the screen.
 
-The spoken text is about 320 words. At a calm pace that is under two and a half minutes, which leaves time to let each scene be read.
+The spoken text is about 340 words. At a calm pace that is under two and a half minutes, which leaves time to let each scene be read.
 
 | Time | On screen | Say |
 | --- | --- | --- |
@@ -16,8 +16,9 @@ The spoken text is about 320 words. At a calm pace that is under two and a half 
 | 2:05 – 2:20 | Enter, scene 5: spam | "Three copied affiliate lists against one person who ran a real test. The test comes first. The copies drop to almost no trust." |
 | 2:20 – 2:35 | Enter, scene 6: roles | "Same question, three readers: disaster relief, a festival, a cooking course. Each one gets their own first page." |
 | 2:35 – 2:50 | The "Less to read" part of WRITEUP.md, or a slide: "9,900 → 420 tokens" | "On twelve real pages, the typical page was nine thousand nine hundred tokens. The piece we return was about four hundred twenty, and it held the answer on eleven of the twelve." |
-| 2:50 – 3:00 | Repo page, or the end of the demo: "6 of 6 blockers handled" | "Plain Python, no dependencies, twenty-three tests. The right piece of the right page, and a warning when something is wrong. Thank you." |
+| 2:50 – 3:00 | Repo page, or the end of the demo: "6 of 6 blockers handled" | "Plain Python, no dependencies, forty-eight tests. Our practice runs went from twelve to fifty-one of fifty-five, at about four hundred sixty tokens a task. The right piece of the right page, and a warning when something is wrong. Thank you." |
 
 **If you run long,** shorten scene 5 to one sentence. Do not cut scene 1: it is the clearest one.
 
-**After a practice run,** you can say the score in the last row, if it is good to show. Use the number the script prints.
+**Numbers to check before recording.** Practice runs so far: 12, 26, 41, 45 and 51 of 55. Run 5 took a median of 462 tokens a task. If a later run
+changes this, say the number the script prints.

@@ -7,10 +7,11 @@ from textutil import tokens
 _AFF = re.compile(r"[?&](?:tag|aff(?:iliate)?(?:_?id)?|ref|partner|a_aid|clickid|subid|irclickid)=|/(?:go|out|recommends|refer|aff(?:iliate)?)/|amzn\.to|awin1|shareasale|utm_medium=affiliate", re.I)
 _DISCLOSE = re.compile(r"\b(?:affiliate (?:links?|commissions?|partners?)|earn (?:a |an )?(?:small )?commission|sponsored (?:post|content|by|placement)|paid (?:placement|partnership)|may receive compensation)\b", re.I)
 _LIST = re.compile(r"\b(?:top|best)\s+(?:\d+|ten|five|seven)\b|^\s*\d+\s+(?:best|top|great|amazing)\b|\b(?:best|top)\b.{3,60}\b(?:of|in|for)\s+20\d\d\b|\bultimate guide\b|\branked\b", re.I)
-_HAND = re.compile(r"\b(?:we|i)\s+(?:\w+\s+)?(?:ran|measured|tested|benchmarked|timed|recorded|deployed|observed|profiled|replayed|load[- ]tested|instrumented)\b"
+_HAND = re.compile(r"\b(?:we|i)\s+(?:\w+\s+)?(?:ran|measured|tested|benchmarked|timed|recorded|deployed|observed|profiled|replayed|load[- ]tested|instrumented|counted|weighed|compared|logged|carried|wore|drove|rode|cooked|built|bought|tried|installed|kept|used)\b"
+                   r"|\b(?:i|we) paid for\b|\bnobody paid (?:me|us)\b|\b(?:bought|paid for) (?:it|them|all of them|each)\b[^.\n]{0,20}\b(?:myself|ourselves)\b"
                    r"|\b(?:our|my)\s+(?:own\s+)?(?:tests?|benchmarks?|measurements?|results|runs?|workload|harness|logs)\b"
                    r"|\b(?:methodology|test (?:setup|machine|rig|harness)|raw (?:data|results|numbers|logs)|benchmark (?:script|code|source)|median of|p9[059]|runs? each|reproduc\w+)\b", re.I)
-_MEASURE = re.compile(r"\b\d[\d,.]*\s*(?:ms|µs|us|s|sec(?:onds)?|minutes|jobs?/s|req/s|rps|ops/s|jobs per|mb|gb|mib|gib|kb|%|°c|kg|hours|watts?|w)\b", re.I)
+_MEASURE = re.compile(r"\b\d[\d,.]*\s*(?:ms|µs|us|s|sec(?:onds)?|minutes|jobs?/s|req/s|rps|ops/s|jobs per|mb|gb|mib|gib|kb|%|°c|kg|hours|watts?|w|g|grams|litres?|liters?|degrees|km|miles|days|times)\b", re.I)
 _OFFICIAL = re.compile(r"(?:\.gov|\.mil|\.edu|\.gov\.\w\w|\.gc\.ca|\.ac\.\w\w|\.europa\.eu|\.int)$|(?:^|\.)(?:rfc-editor\.org|ietf\.org|iana\.org|w3\.org|iso\.org|nobelprize\.org|static\.case\.law|courtlistener\.com|peps\.python\.org|aclanthology\.org|un\.org|icrc\.org|redcross\.org)$", re.I)
 _UGC = re.compile(r"(?:^|\.)(?:reddit|quora|medium|facebook|twitter|x|linkedin|pinterest|tiktok|youtube|blogspot|wordpress|substack|dev\.to|hashnode|scribd|slideshare|coursehero|studocu|answers)\.(?:com|to|dev)$|^(?:community|forum|forums|discuss)\.", re.I)
 _TWO = {"co", "com", "org", "gov", "ac", "net", "gc"}
@@ -60,7 +61,7 @@ def evidence(doc):
     aff = len(out)
     lines = [m.group(0).lower() for m in _HAND.finditer(text)]
     hand = len(set(lines))
-    nums = len(_MEASURE.findall(text))
+    nums = len(_MEASURE.findall(text)) + (sum(bool(re.fullmatch(r"\W*\d[\d.,]*\W*", c)) for b in p.blocks if b.type == "table" for r in b.rows for c in r) if hand else 0)
     first = min(1.0, hand / 3) * min(1.0, nums / 4)
     if host.endswith("wikipedia.org"):
         first = 0.0                                 # it reports other people's measurements

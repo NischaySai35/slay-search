@@ -72,6 +72,10 @@ def safe(fn, *a):
         return []
 
 
+_NAMED_THING = re.compile(r"\bnamesake (?:of|for) ([\w' -]{3,40}?)(?=\s+(?:and|with|birth|born|date|biography|who)\b|[,?.]|$)"
+                          r"|\b(?:who|whom) (?:is |was )?((?:the )?[\w' -]{3,40}?) (?:is |was )?named (?:after|for)\b", re.I)
+
+
 def titled(query):
     """Wikipedia articles whose exact title stands in the question."""
     words = re.findall(r"[^\s,;:?!\"“”()]+", query)[:24]
@@ -81,6 +85,10 @@ def titled(query):
             part = words[i:i + n]
             if (n > 1 or len(words) < 4) and (part[0][:1].isupper() or part[0][:1].isdigit()) and part[-1].lower() not in STOP and len(" ".join(part)) > 4:
                 names.append(re.sub(r"['’]s$", "", " ".join(part)).rstrip("."))
+    m = _NAMED_THING.search(query)                      # "namesake of the unit volt": a common noun is the title here
+    thing = re.sub(r"^(?:(?:the|a|an|si|unit|element|word|term|called)\s+)+", "", (m[1] or m[2]).strip(), flags=re.I) if m else ""
+    if thing:
+        names.insert(0, thing[:1].upper() + thing[1:])
     names = list(dict.fromkeys(names))[:50]
     if not names:
         return []

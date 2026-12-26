@@ -474,6 +474,11 @@ class _Walk:
         self.size = len(root.text())
         self.walk(root, Style())
         self.flush()
+        size = lambda b: len(b.text or "") + sum(len(c) for r in b.rows or () for c in r)
+        plain = sum(size(b) for b in self.p.blocks if not b.boiler)
+        if plain < 200 and sum(size(b) for b in self.p.blocks) > 1200:
+            for b in self.p.blocks:                     # a wrapper with an unlucky name: a page is not all sidebar
+                b.boiler = False
 
     def hide(self, how, node_or_text, stealth):
         t = node_or_text if isinstance(node_or_text, str) else node_or_text.text()

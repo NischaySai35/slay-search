@@ -2,6 +2,7 @@
 import datetime as dt
 import functools
 import re
+import unicodedata
 
 STOP = set("""a an and are as at be been but by can did do does for from had has have how i if in into is it its
 me my no not of on or our please so than that the their them then there these they this to was we were what when
@@ -40,14 +41,19 @@ def stem(w):
 _V = re.compile(r"\b[vV](?=\d+(?:\.\d+)*\b)")                 # "v20" and "20" name the same version
 
 
+def plain(text):
+    """Família and Familia are the same word."""
+    return text if text.isascii() else "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
+
+
 def tokens(text):
-    return [stem(w) for w in _WORD.findall(_V.sub("", text))]
+    return [stem(w) for w in _WORD.findall(_V.sub("", plain(text)))]
 
 
 def query_terms(text):
     """Distinct content stems in order; falls back to every word for all-stopword queries."""
     seen, out = set(), []
-    words = _WORD.findall(_V.sub("", text))
+    words = _WORD.findall(_V.sub("", plain(text)))
     for w in words:
         s = stem(w)
         if w.lower() in STOP or s in seen or (len(s) < 2 and not s.isdigit()):

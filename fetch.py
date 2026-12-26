@@ -265,9 +265,11 @@ def _account_get(url, account, akey, timeout):
                 jar.set_cookie(http.cookiejar.Cookie(0, name, value, None, False, _cookie_host(url), False, False, "/", True, False, None, True, None, None, {}))
     page = _request(url, jar=jar, timeout=timeout)
     import signals
-    if account.get("login_url") and account.get("password") and (
-            page.status in (401, 403) or signals.looks_locked(page.text, page.final_url)):
-        if _login(url, account, jar, timeout):
+    if account.get("password") and (page.status in (401, 403) or signals.looks_locked(page.text, page.final_url)):
+        import parse
+        if not account.get("login_url") and host_of(page.final_url) == host_of(url) and parse.login_form(page.text):
+            account = {**account, "login_url": page.final_url}      # the site itself led to its login form
+        if account.get("login_url") and _login(url, account, jar, timeout):
             page = _request(url, jar=jar, timeout=timeout)
     return page
 

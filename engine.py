@@ -108,7 +108,7 @@ def _typed(p):
     text = re.sub(r"\n+[^\n]*\[Page \w+\][ \t]*\n+[^\n]*\S {3,}\S[^\n]*(?=\n)", "\n", text)       # running foot and head
     p.blocks = _text_doc(text).blocks
     if not (p.title or p.h1):                           # the title of a typed page is centred near its top
-        p.title = next((m[1].strip() for m in re.finditer(r"^ {12,}(\S.{8,80})$", text[:4000], re.M) if not re.search(r" {3,}|\b(?:19|20)\d\d$", m[1])), "")
+        p.title = next((m[1].strip() for m in re.finditer(r"^ {12,}(\S.{8,80})$", text[:4000], re.M) if not re.search(r" {3,}|\b(?:19|20)\d\d$|(?: \.){3}", m[1])), "")
     return p
 
 
@@ -160,13 +160,17 @@ def _finish(page, p, account=None, depth=0):
     warns += signals.official_claims(p)
     signals.drop_chrome(p, state)
     if not (p.title or p.h1):
-        p.title = next((b.text for b in p.blocks if b.type == "heading"), "")
+        memo = next((i for i, b in enumerate(p.blocks[:12]) if b.text.startswith("Status of This Memo")), 0)     # an RFC names itself just above that line
+        p.title = p.blocks[memo - 1].text[:120] if memo else next((b.text for b in p.blocks if b.type == "heading"), "")
     best, first = dates.page_date(p, page)
     old = dates.outdated_notice(p)
     if old:
         warns.append(signals._warn("outdated", f"The page says it is not current: \"{old}\""))
     if page.truncated:
         warns.append(signals._warn("partial", "The page is very large or slow; only the first part was read."))
+    for b in p.blocks:                                  # "3.1. Scheme . . . . . 17": a contents list only points at the answer
+        if b.type == "para" and len(re.findall(r"(?:\. ?){5,}", b.text)) >= 2:
+            b.boiler = True
     line = dates.timeline(p)
     sl = slicer.build(p)
     if len({d for d, _, _ in line}) >= 2:
@@ -418,9 +422,11 @@ def open_slice(url, slice_id, account=None):
 
 def _canon(u):
     """One address per page: mirrors and variants of well-known sites."""
+    u = u if u.isascii() else urllib.parse.quote(u, safe="%/:?&=#+,;@!$'()*~[]")
     if "?" in u:                                        # a display language or a campaign tag does not make another page
         u = re.sub(r"[?&](?:hl|utm_\w+|gclid|loc|ref_src)=[^&#]*(?=&|#|$)", lambda m: "?" if m[0][0] == "?" and m.end() < len(u) and u[m.end()] == "&" else "", u).replace("?&", "?")
     u = re.sub(r"^(https?://(?:docs\.)?cloud\.google)\.cn/", r"\1.com/", u)
+    u = re.sub(r"^https?://(?:learn|docs)\.microsoft\.com/[a-z]{2}(?:-[a-z]{4})?-[a-z]{2}/", "https://learn.microsoft.com/en-us/", u)
     m = re.match(r"https?://(?:\w+\.)?(?:m\.)?wikipedia\.org/wiki/([^?#]+)", u)
     if m and re.match(r"https?://(?:en|www|m|en\.m)\.", u):
         return "https://en.wikipedia.org/wiki/" + urllib.parse.quote(urllib.parse.unquote(m[1]).replace(" ", "_"), safe="/:(),'!*")
@@ -554,6 +560,8 @@ def _siblings(found):
             s = new or dates.relates(a, b, links)
             if new:
                 a.replaces = {*getattr(a, "replaces", ()), b.url}
+            elif s and re.search(r"\bamend", s, re.I):
+                a.amends = {*getattr(a, "amends", ()), b.url}
             if s:
                 w = signals._warn("outdated", f"Changed by {a.url} ({_iso(a.date) or 'undated'}): \"{s}\"")
                 with _lock:
@@ -615,6 +623,8 @@ def find(query, role=None, freshness=None, source=None, account=None, partial=No
         _hop(q, cands, max(1.0, 9.5 - (time.monotonic() - t0)))
     if not source and sure:                             # the question names its source; copies of it only add conflicting figures
         cands = [c for c in cands if c.get("sure") and c.get("doc")]
+    if not source:
+        _own_address(cands)
     results = _rank_pages(q, who, cands, freshness, bool(source))[:ON_SITE if source else RESULTS]
     if who.name:
         for r in results:
@@ -626,6 +636,24 @@ def find(query, role=None, freshness=None, source=None, account=None, partial=No
                 new = tuple(tuple(sorted(set(a) | set(b))) for a, b in zip(had, new))
             _remember(_asked, k, new)
     return {"results": results}
+
+
+def _own_address(cands):
+    """Give the address a page calls its own: /wiki/Ernst_Boris_Chain only leads to /wiki/Ernst_Chain."""
+    have = {}
+    for c in list(cands):
+        d = c.get("doc")
+        if d and d.parsed.canonical:
+            u = urllib.parse.urljoin(d.page.final_url, d.parsed.canonical)
+            a, b = urllib.parse.urlsplit(u), urllib.parse.urlsplit(c["url"])
+            if a.netloc == b.netloc and not (a.query or b.query) and len(a.path) > 1 and _norm(u) != _norm(c["url"]) and not _TONGUE.search(u) and not _VERSIONED.search(u + "/"):
+                c["url"] = _canon(u)
+        kept = have.setdefault(_norm(c["url"]), c)
+        if kept is not c and d and kept.get("doc"):     # one page, met twice: keep what was learned on both ways
+            for k in ("hop", "voted", "told", "sure", "votes"):
+                if c.get(k):
+                    kept[k] = max(kept.get(k) or 0, c[k])
+            cands[:] = [x for x in cands if x is not c]
 
 
 def _role_asks(q, who):
@@ -640,9 +668,15 @@ def _role_asks(q, who):
 _NAMING = re.compile(r"\bnamed (?:after|for|in (?:honou?r|memory) of)\b|\bnamesake\b|\b(?:designed|discovered|founded|built|constructed|engineered|invented|led)(?:,? and \w+)? by\b|\bwhose company\b", re.I)
 
 
+_TRADE = r"architect|sculptor|engineer|designer|artist|painter|composer|author|writer|inventor|founder|explorer|astronomer|scientist|physicist|chemist|mathematician|director|builder"
+
+
+_HATNOTE = re.compile(r"\bredirects? here\b|^(?:In this [\w -]*\bname\b|This (?:article|name|page) |For (?:other|the) |Not to be confused|Not to be mistaken)", re.I)
+
+
 def _person(doc):
     """An article about one person: its first lines give the years of a life."""
-    lead = [b.text for b in doc.parsed.blocks[:400] if b.type == "para" and len(b.text) > 60 and b.text.rstrip()[-1:] in ".]"][:2]
+    lead = [b.text for b in doc.parsed.blocks[:400] if b.type == "para" and len(b.text) > 60 and b.text.rstrip()[-1:] in ".]" and not _HATNOTE.search(b.text)][:2]
     def lived(t):
         m = passages._LIFE.search(t[:450])
         y = [int(x) for x in re.findall(r"\d{4}", m[0])] if m else []
@@ -785,25 +819,35 @@ def _hop(q, cands, left):
     """A birth year asked of someone the question only describes: follow the page's own link to the person."""
     docs = [c["doc"] for c in sorted(cands, key=lambda c: -c.get("voted", 0) * (not _named(q, c))) if c.get("doc") and "wikipedia.org/wiki/" in c["url"]][:5]
     have, found = {_norm(c["url"]) for c in cands}, {}
+    trade = [] if passages._NAMESAKE.search(q.text) else re.findall(rf"\b(?:{_TRADE})\b", q.text, re.I)      # "the sculptor who made ...": sentences and fact-box rows on the sculptor count too
+    trade = re.compile(r"\b(?:" + "|".join(trade) + r")s?\b", re.I) if trade else None
+    naming = re.compile(r"\bnamed (?:after|for|in (?:honou?r|memory) of)\b|\bnamesake\b", re.I) if passages._NAMESAKE.search(q.text) else _NAMING     # asked for the namesake, not the discoverer
     for n, d in enumerate(docs):
         if _person(d):
             continue
-        said = " ".join(s for b in d.parsed.blocks[:400] if b.type == "para" for s in sentences(b.text) if _NAMING.search(s))
+        said = " ".join(s for b in d.parsed.blocks[:400] if b.type == "para" for s in sentences(b.text) if naming.search(s) or trade and trade.search(s))
+        fact = ""                                       # "Architect | Adrian Smith" in the fact box of the very thing asked about
+        if trade and _named(q, {"url": d.page.final_url}):
+            fact = " ".join(f"designed by {r[1]}." for b in d.parsed.blocks[:400] if b.type == "table" for r in b.rows if len(r) == 2 and len(r[0]) < 30 and trade.search(r[0]))
+            said += " " + fact
+        elif naming is not _NAMING and _named(q, {"url": d.page.final_url}):
+            fact = " ".join(said[m.end():m.end() + 60].split(",")[0] for m in naming.finditer(said))       # "The strait is named after James Cook, ..."
         for h, text, _, _ in d.parsed.links:
             u = _canon(urllib.parse.urljoin(d.page.final_url, h).split("#")[0])
             if len(text.split()) >= 2 and text[:1].isupper() and text in said and "/wiki/" in u and ":" not in u.split("/wiki/")[1]:
                 if _norm(u) in have:                    # already among the results: this link says it is the one meant
                     c = next(c for c in cands if _norm(c["url"]) == _norm(u))
+                    meant = 1.6 if text in fact else _meant(q, said, text)
                     if not c.get("doc"):
-                        found.setdefault(u, {**c, "from": n, "meant": _meant(q, said, text)})
+                        found.setdefault(u, {**c, "from": n, "meant": meant})
                     elif _person(c["doc"]):
                         body = set(trust.evidence(c["doc"])["toks"])
-                        c["hop"] = max(c.get("hop", 0), sum(t in body for t in q.terms) / (len(q.terms) or 1) * (1 if n == 0 else 0.7) * _meant(q, said, text))
+                        c["hop"] = max(c.get("hop", 0), sum(t in body for t in q.terms) / (len(q.terms) or 1) * (1 if n == 0 or text in fact else 0.7) * meant)
                     continue
-                found.setdefault(u, {**search.cand(u, text, via="wikipedia"), "votes": 1, "pos": 0, "from": n, "meant": _meant(q, said, text)})
+                found.setdefault(u, {**search.cand(u, text, via="wikipedia"), "votes": 1, "pos": 0, "from": 0 if text in fact else n, "meant": 1.6 if text in fact else _meant(q, said, text)})
     new = sorted(found.values(), key=lambda c: -c.get("meant", 1))[:8]
     if new and left > 1.2:
-        _load_all(new, None, min(left, 4.0), False, soft=1.5)
+        _load_all(new, None, min(left, 4.0), False, soft=2.5)
         told = [o["title"] + " " + o["snippet"] for o in cands if "wikipedia.org" not in o["url"]]
         for c in new:
             d = c.get("doc")
@@ -829,6 +873,9 @@ def _settled(rows, choosing, day):
         if old and not day:                             # asked of today: the later notice is the one that holds
             score = max(score, max(old) + 0.05)
             r["why"] = "Replaces an earlier notice"
+        old = [at[u] for u in getattr(d, "amends", ()) if u in at] if d else []
+        if old and not day and not getattr(d, "changed", False) and any(dates.status_on(x, dates.today()) == "in force" for _, x, _ in d.timeline):
+            score = max(score, max(old) + 0.05)         # the change is in force: it says what holds now, the page it changed does not
         if c.get("raw"):
             behind = next((x[0] for x in rows if x[3] is c["raw"]), None)
             if behind is not None and choosing:
@@ -856,6 +903,10 @@ def _rank_pages(q, who, cands, max_age, on_site):
     asked = set(tokens(q.text))
     most = re.search(r"\b(?:\w{3,}est|most|only)\b", q.text, re.I)      # "the longest ...": others name the one that is meant
     topic = any(_named(q, c) and c.get("doc") for c in cands)          # an article on the very thing asked about is at hand
+    if set(q.terms) & (passages._LIMIT | passages._PRICE) and any(c.get("doc") and trust.first_party(q.text, fetch.host_of(c["url"])) >= 1 for c in cands):
+        naming = lambda c: 0.0                          # a product's limits and prices are its maker's to state, not an encyclopedia's
+    else:
+        naming = lambda c: _named(q, c)
     rows = []
     for c in cands:
         d, why, listed = c.get("doc"), [], 0
@@ -887,7 +938,7 @@ def _rank_pages(q, who, cands, max_age, on_site):
         name = tokens(re.sub(r"^[\d.\s]+", "", re.split(r"\s[|–—-]\s|: (?=\d)", d.title if d else title)[-1 if re.search(r": \d", title) else 0]))
         if 2 <= len(name) <= 6 and f" {' '.join(name)} " in " " + " ".join(tokens(q.text)) + " ":
             score += 0.15                               # the page's own name, word for word
-        score += c.get("told", 0) + 0.6 * _named(q, c) + 1.5 * c.get("sure", 0)
+        score += c.get("told", 0) + 0.6 * naming(c) + 1.5 * c.get("sure", 0)
         nums = set(re.findall(r"(?<![\d.])\d{1,2}(?:\.\d+)?(?![\d.])", q.text))
         if any("." in x for x in nums & set(re.findall(r"(?<![\d.])\d+(?:\.\d+)+(?![\d.])", title))):
             score += 0.35                               # the page is about that very version

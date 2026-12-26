@@ -28,6 +28,18 @@ _EVENT = {"launch": r"launch\w*", "open": r"open(?:ed|ing|s)?|inaugurat\w+", "fo
 _LIFE = re.compile(r"\bborn\b[^.]{0,60}\d{4}|\b\d{4}\s?[–—-]\s?[^()\n]{0,30}\b\d{4}\)", re.I)
 
 
+_NAMESAKE = re.compile(r"\bnamesakes?\b|\bnamed (?:after|for)\b|\bgave (?:his|her|its|their) name\b|\borigin of (?:the |its )?name\b", re.I)
+
+
+def _named_for(text, q):
+    """The text says that what the question is about was named for someone: "named after Simon Fraser", not "named after the river"."""
+    for m in re.finditer(r"\b(?:re)?named\b[^.\n]{0,40}?\b(?:after|for|in (?:honou?r|memory) of)\s+(?:(?:the |its |a )?(?:[a-z-]+ ){0,4}[A-Z]|him\b|her\b)", text):
+        before = set(tokens(text[max(0, m.start() - 160):m.start()]))
+        if before & (set(q.terms) - {"name", "birth", "born", "year", "date"}):
+            return True
+    return False
+
+
 def _states(q):
     """A test for sentences that state the asked event or version outright, or None. "At its launch in 2003" does; a report number does not."""
     out = []
@@ -38,9 +50,13 @@ def _states(q):
         out.append(rf"\b{e}[^.\n]{{0,90}}{y}|{y}[^.\n]{{0,90}}\b{e}")
     if "version" in q.terms:
         out.append(r"\b(?:requires?|needs?|since|from|with|until|in|as of|before|than) (?:[A-Z]\w+ |version |release )+v?\d+\.\d+|\bversion: \d+\.\d+")
-    if re.search(r"\bnamesakes?\b|\bnamed (?:after|for)\b|\bgave (?:his|her|its|their) name\b|\borigin of (?:the |its )?name\b", q.text, re.I) and "birth" not in q.terms:
-        out.append(r"\b(?:re)?named (?:it |them )?(?:after|for|in (?:honou?r|memory) of)\b|\bnamesake\b|\bin honou?r of\b|\bnamed\b[^.\n]{0,60}\b(?:after|honou?r)\b")
     return re.compile("|".join(out), re.I) if out else None
+
+
+def _each(q):
+    """"cost per secret" is answered by "$0.40 / secret", not by a free tier in dollars."""
+    m = re.search(r"\b(?:prices?|costs?|fees?|charges?|rates?|pricing) (?:per|for (?:a|an|each|one|every)|of (?:a|an|each|one)) ([a-z]{3,})", q.text, re.I)
+    return m and re.compile(r"[$€£]\s?[\d.,]+[^$€£\n|]{0,25}?(?:\bper|/)\s*(?:[\w-]+\s+){0,2}?" + re.escape(stem(m[1])), re.I)
 
 
 def _kind(q):
@@ -133,7 +149,16 @@ def _pick_rows(q, s, rows, w):
         top = top or v
         got.append(i)
         left -= {t for t in have[i] if local[t] >= 0.8 * max(local[x] for x in have[i])} if v else set()
+    called = [i for i, b in enumerate(bags) if b and b[0] and not all(t.isdigit() for t in b[0]) and f" {' '.join(b[0])} " in seq]
+    if len(got) >= 2 and 2 <= len(called) <= 6 and all(i in called for i in got):
+        got = called                                    # several rows are asked for by name: all of those
     return got, top
+
+
+def _sheet(content):
+    """Whether a table is a balance sheet, not a note about one line of it."""
+    flat = content.lower()
+    return bool(re.search(r"\| *total assets\b", flat) and re.search(r"\| *total (?:current liabilities|liabilities and)\b", flat))
 
 
 def _table(q, s, w, v):
@@ -160,12 +185,13 @@ def _table(q, s, w, v):
     if len(name) >= 2 and f" {' '.join(name)} " in seq and not set(name) <= q.dull:
         v += 0.12                                       # the table under the very heading asked for
     if _BALANCE.search(q.text):
-        flat = "\n".join(rows).lower()
-        if re.search(r"\| *total assets\b", flat) and re.search(r"\| *total (?:current liabilities|liabilities and)\b", flat):
+        if _sheet(s.content):
             v += 0.8                                    # the statement itself, not a note about one line of it
         elif not s.title.startswith("Figures tagged"):
             v -= 0.25
     seen = set(re.findall(r"\b(?:19|20)\d\d\b", " ".join([head, s.title, *cols, *rows[:3]])))
+    if re.search(r"\bjan(?:uary|\.)? \d", q.text, re.I) and q.year:       # a year that ends in the first days of January carries the old number
+        seen |= {q.year} if str(int(q.year) - 1) in seen else set()
     if q.year and seen and q.year not in seen:          # columns for other years
         v -= 0.5
     yield v + 0.75 * named, s.id if small else f"{s.id}~r{'.'.join(str(i) for i in sorted(got))}", None
@@ -369,12 +395,12 @@ def _counted(q):
 
 
 _SMALL = {stem(x) for x in "a an the of to at in on for by from with and or is are was were be been as".split()}
-_SINCE = re.compile(r"\b(?:starting (?:with|in|from)|beginning (?:with|in)|since|as of|(?:new|added|introduced|available) (?:in|since|from|with)|requires?|supported (?:since|from|in))"
+_SINCE = re.compile(r"\b(?i:starting (?:with|in|from)|beginning (?:with|in)|since|as of|(?:new|added|introduced|available) (?:in|since|from|with)|requires?|supported (?:since|from|in))"
                     r" (?:[A-Z][\w+#]*\s|version\s|release\s){1,3}v?(\d+(?:\.\d+)+)")
 
 
 def _versions(q, slices):
-    """[(slice, id, content)]: for "which version ...", the sentence that best states each version, in page order. At most three."""
+    """[(slice, id, content)]: for "which version ...", the sentences that best state each version, in page order. At most two each, five in all."""
     best, plain = {}, rank.idf([set(tokens(s.content)) for s in slices], q.terms)
     for n, s in enumerate(slices):
         if s.boiler or s.kind != "section" or s.id.startswith(("top", "hidden-", "links", "timeline")):
@@ -382,10 +408,11 @@ def _versions(q, slices):
         for i, (_, u) in enumerate(units(s.content)):
             for m in _SINCE.finditer(u) if len(u) < 420 else ():
                 v = rank.coverage(q, plain, tokens(u))
-                if v > best.get(m[1], (0.12,))[0]:
-                    best[m[1]] = (v, n, i, s)
-    got = sorted(best.values(), key=lambda x: -x[0])[:3]
-    got = [x for x in got if x[0] >= 0.5 * got[0][0]]
+                if v > 0.12:
+                    best.setdefault(m[1], []).append((v, n, i, s))
+    tops = sorted((sorted(x, key=lambda x: (-x[0], x[1], x[2]))[:2] for x in best.values()), key=lambda x: -x[0][0])[:3]
+    tops = [x for x in tops if x[0][0] >= 0.5 * tops[0][0][0]]
+    got = ([x[0] for x in tops] + sorted((x[1] for x in tops if len(x) > 1 and x[1][0] >= 0.35 * x[0][0]), key=lambda x: -x[0]))[:5]
     out = []
     for _, n, i, s in sorted(got, key=lambda x: (x[1], x[2])):
         hit = find([s], f"{s.id}~{i}-{i}")
@@ -411,6 +438,25 @@ def _row_found(q, best):
     return False
 
 
+def _price_of_one(q, out, shown, w):
+    """For "cost per secret", the line that states the price of one comes first."""
+    each = _each(q)
+    if not out or not each or each.search(out[0][3]):
+        return out
+    hits = []
+    for s in shown:
+        if s.boiler or s.id.startswith(("top", "timeline")) or not each.search(s.content):
+            continue
+        if s.kind == "table":
+            hits += [(0.8 + 0.2 * rank.coverage(q, w, tokens(r)), s, f"{s.id}~r{i}") for i, r in enumerate(table_parts(s.content)[2]) if each.search(r) or not i and each.search(s.content.split("\n")[0])]
+        else:
+            hits += [(0.8 + rank.coverage(q, w, tokens(u)), s, f"{s.id}~{i}-{i}") for i, (_, u) in enumerate(units(s.content)) if len(u) < 500 and each.search(u)]
+    if hits:                                        # the page states the price of one: that comes first
+        _, s, i = max(hits, key=lambda x: x[0])
+        out = [(out[0][0], s, i, (find([s], i) or (s, ""))[1])] + out[:1]
+    return out
+
+
 def pick(query, slices, keep=KEEP, extra=(), title="", facets=()):
     """[(score, slice, id, content)] best first: few, short and different from each other."""
     if facets:
@@ -418,6 +464,7 @@ def pick(query, slices, keep=KEEP, extra=(), title="", facets=()):
         if got:
             q = rank.Query(query)
             q.concerns = n
+            got = _price_of_one(q, got, slices, {})
             return _together(got, slices) if keep > 2 else got, [(0.4 + 0.3 * n + 0.3 * min(1.5, got[0][0]), got[0][1], got[0][3])], q
     q = rank.focus(query)
     for t in extra:                                     # what this reader cares about, when the question does not say
@@ -444,7 +491,8 @@ def pick(query, slices, keep=KEEP, extra=(), title="", facets=()):
     cands = []
     place = {id(s): n / (len(slices) or 1) for n, s in enumerate(slices)}
     kind = _kind(q)
-    for v, s, _ in ranked[:40]:
+    sheets = [x for x in ranked[40:] if x[1].kind == "table" and _sheet(x[1].content)] if _BALANCE.search(query) else []
+    for v, s, _ in ranked[:40] + sheets:
         if v <= 0:
             continue
         if extra:                                       # a reader's general interest: the page's main part, with actual values
@@ -521,4 +569,19 @@ def pick(query, slices, keep=KEEP, extra=(), title="", facets=()):
             i = next((n for n, (_, u) in enumerate(units(top.content)) if len(u) > 60 and _LIFE.search(u)), 0)
             i = "top" if top.id == "top" else f"{top.id}~{max(0, i - 1)}-{i + 1}"
             out = [(out[0][0] + 0.1 if out else 0.5, top, i, (find([top], i) or (0, top.content))[1])] + [o for o in out if o[1] is not top][:1]
+    if out and _NAMESAKE.search(query) and not any(_named_for(o[3], q) for o in out):
+        hits = []
+        for s in shown:
+            if s.boiler or s.id.startswith(("top", "timeline")):
+                continue
+            if s.kind == "table":
+                rows = table_parts(s.content)[2]
+                hits += [(1.0, s, f"{s.id}~r{i}") for i, r in enumerate(rows) if re.match(r"\W*(?:etymology|named (?:after|for)|namesake|eponym)\b", r, re.I) and len(rows) < 60]
+            else:
+                hits += [(rank.coverage(q, w, tokens(u)), s, f"{s.id}~{i}-{i}") for i, (_, u) in enumerate(units(s.content)) if len(u) < 500 and _named_for(u, q)]
+        if hits:                                        # the page says who the name comes from
+            _, s, i = max(hits, key=lambda x: x[0])
+            c = (find([s], i) or (s, ""))[1]
+            out = out[:1] + [(0.9 * out[0][0], s, i, c)] + ([] if "birth" in q.terms else out[1:2])
+    out = _price_of_one(q, out, shown, w)
     return _together(out, slices), ranked, q

@@ -235,3 +235,56 @@ and the Nobel page give different birth years for García Márquez.
 identical. The one that differs was asked before its own `/find` had finished, which the grader never does. No empty result, no timeout,
 slowest `/find` 5.3 s. 11 `/open` calls answered "no such slice" because the log holds run 4's older slice names, and Statistics Canada refused
 one page (HTTP 403). The practice-like check run twice gave the same replies on all 53 entries, median 468 tokens.
+
+### Practice run 5 (26 December): 51 of 55, median 462 tokens
+
+425 calls, all answered, slowest 4.5 s. Nothing that passed in run 4 failed in run 5. Gained: A5-07, A7-14, B3-1, B6-1, B9-2, B9-6.
+
+**Predictions checked.** Called fixed: B3-1 held, H-MH-02 did not. Called likely: B9-2 and B9-6 held, A2-16 and B9-5 did not. Called uncertain:
+A7-14 and B6-1 held, H-MH-11 did not. A5-07 passed although it was called partly outside our control.
+
+The board has four engines at 54 (medians 278, 534, 717 and 1,013 tokens). Each loses one of the four blocker 9 tasks, and no engine has all four.
+
+| Task | Reason given | Diagnosis | Fix (none names a task) | Sure? |
+| --- | --- | --- | --- | --- |
+| A2-16 PEP 585 (failed 5 times) | missing_fact | The page ties 3.7 to the topic in two sentences and we returned one. No run ever returned both "Starting with Python 3.7, when ..." and "starting with Python 3.9, the following ..." | Up to two statements for each version, five in all | Likely |
+| H-MH-02 Fraser River | wrong_source | It passed in run 3, when the Simon Fraser piece still held "The Fraser River, named for him by ..." | For "gave his name to" and "namesake" questions, the sentence or fact-box row that states the naming goes with the birth date | Likely |
+| H-MH-11 penicillin (failed 5 times) | wrong_source | We returned `/wiki/Ernst_Boris_Chain`, an address that only leads to `/wiki/Ernst_Chain` | A page is listed under the address it gives as its own | A theory |
+| B9-5 Lambda (failed 5 times) | missing_fact | The free tier, the memory range and customer managed keys were all in the first results, from AWS pages. Every top engine loses exactly one blocker 9 task and we pass the other three | None. It is probably this task that nobody passes. We cannot prove that, and we do not write the answer into the engine | No |
+
+**Fresh questions, and what they showed.** Set 5 (30 web questions and 12 checks on new local pages) was scored on the old engine before any
+change. After tuning on it, set 6 was written as a check, and it showed that the new code was *worse* on unseen questions than the old (15 against
+16 of 24). Two of its misses came from the changes themselves. It also showed faults that no tuned set had found:
+
+- "Família" was read as "fam" and "lia". Accents are now folded, so plain and accented spellings match.
+- A person whose article opens with a note on the name ("In this Catalan name ...") was not taken for a person.
+- MySQL's manual sits in a wrapper with a sidebar-like name, so the whole page was treated as page furniture.
+- An encyclopedia came before the maker's own page for a product's limits; WCAG was not looked up by name.
+- "Points" did not match a "Pts" column; "cost per secret" led with a free tier and not with "$0.40 / secret".
+
+Set 5 gave these: the balance sheet itself for "consolidated balance sheet" questions, all rows asked for by name, English pages of Microsoft's
+documentation, the person in a fact box ("Architect | Adrian Smith"), sign-in forms found without being told the address, orders hidden in a
+picture's description, more wordings of "page not found", an amendment in force before the page it changed, and more ways to say "I tested it".
+
+**Measured, before (M12) and after (M13).** Sets 1 to 6 were looked at while tuning. Only the "first look" numbers are clean.
+
+| Measured on | Before | After |
+| --- | --- | --- |
+| Practice-like check, with the run 5 findings added | 53 of 53 under the older, looser rules | 53 of 53, median 468 tokens |
+| Set 1 | 26 of 28 | 26 |
+| Set 2 | 29 of 30 | 29 |
+| Set 3 | 28 of 30 | 28 |
+| Set 4 | 27 of 28 | 27 |
+| Set 5, web | 23 of 30 (first look) | 29 |
+| Set 5, local pages | 7 of 12 (first look) | 12 |
+| Set 6 | 16 of 24 (first look) | 15 at first look, then 22 to 23 after more fixes |
+| Set 7, no change made after it | 15 of 23 | **19 of 23, the clean number for the finished engine** |
+
+Misses in set 7: a price per million requests (not in the page source, so probably filled in by script), Lambda's timeout maximum (the page chosen
+does not state it), a sculptor behind an engineer, and one opinion where our pattern may be too narrow. In the older sets, one miss is a birth year on
+which Wikipedia and the Nobel page differ, one is a price that has since changed and one is a mistyped pattern.
+
+**Reliability.** Run 5's calls replayed twice at the grader's pace: `/find` 86 of 86 and `/open` 164 of 164 identical, slowest call 4.8 s, no empty
+result. `/inspect` was 160 of 168 there, because the replay sends some calls before their own `/find` has finished. With each question's calls in order,
+as the grader sends them, `/inspect` is 168 of 168; in that test, with eight questions at once, 84 of 86 `/find` replies were identical and the other
+two differed below the first result. One page answers HTTP 403 each time (Statistics Canada).
