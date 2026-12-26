@@ -13,6 +13,8 @@
 - **Load on search engines.** Sending all 55 practice prompts through three servers at once made DuckDuckGo, Exa and Wikipedia
   all ask us to slow down, and a few searches came back empty. Requests are now spaced per engine, Wikipedia gets a second try,
   an empty search is repeated with fewer words, and answers from backup engines are reused for five minutes only.
+- **Dissents.** Building the demo showed that a dissent repeating the claim word for word came first. Parts of an opinion that are
+  not the ruling now count half, unless the question asks about them, and are not quoted as the reason in `/find`.
 - **What questions say to avoid.** "..., not a release note" used to add "release note" to the wanted words. Such parts are now left out.
 - **`llms.txt`.** Cloudflare, AWS and others publish page indexes for agents. Matching a query and role against titles there
   found the pricing, limits and security pages directly, better than web search, which favours pricing blogs.

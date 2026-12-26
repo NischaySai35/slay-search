@@ -1,5 +1,6 @@
 """Starts fixture sites and the engine, then runs every check in parallel. Usage: python3 tests/run_tests.py [filter]"""
 import concurrent.futures as cf
+import contextlib
 import http.server
 import json
 import os
@@ -310,13 +311,22 @@ def amendments_and_suspension():
     assert len(urls) == 4, urls
     why = {u: x["why"] for u, x in zip(urls, r)}
     assert "Takes effect after 2026-12-15" in why["order-22.html"], why
-    assert urls[-1] == "order-22.html" or urls.index("order-9.html") < urls.index("order-22.html"), urls
+    assert urls[0] == "order-9.html" and r[0]["trust"] > next(x["trust"] for x in r if "order-22" in x["url"]), r
     _, w, _, _ = read("rent/order-14.html", q)
     assert any("order-9" in d and "suspends" in d for d in w["outdated"]), w
     _, w, _, _ = read("rent/deposit-rules.html", q)
     assert any("order-14" in d for d in w["outdated"]), w
     _, w, _, _ = read("rent/order-22.html", q)
     assert "not yet in force" in " ".join(w["other"]), w
+
+
+@test
+def ruling_beats_dissent():
+    q = 'A brief cites Harlow v. Brandt for this claim: "A tenant must give written notice before withholding rent." Is it supported?'
+    o, _, _, first = read("opinion.html", q)
+    assert "We hold that a tenant who tells the landlord by telephone" in first, [s["title"] for s in o]
+    o, _, _, first = read("opinion.html", "what does the dissent say about written notice before withholding rent")
+    assert "I would affirm" in first, [s["title"] for s in o]
 
 
 @test
@@ -424,7 +434,9 @@ def free_port():
         return s.getsockname()[1]
 
 
-def main():
+@contextlib.contextmanager
+def running():
+    """The fixture site and the engine, for as long as the block runs."""
     global SITE, ENGINE
     site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
     site.daemon_threads = True
@@ -440,6 +452,15 @@ def main():
                 break
             except OSError:
                 time.sleep(0.1)
+        yield
+    finally:
+        proc.terminate()
+        proc.wait(5)
+        site.shutdown()
+
+
+def main():
+    with running():
         want = sys.argv[1] if len(sys.argv) > 1 else ""
         todo = [t for t in TESTS if want in t.__name__]
         bad = 0
@@ -454,9 +475,6 @@ def main():
         slow = max(times, default=(0, ""))
         print(f"{len(todo) - bad}/{len(todo)} passed, {len(times)} calls, slowest {slow[0]:.1f}s {slow[1]}")
         return bool(bad)
-    finally:
-        proc.terminate()
-        proc.wait(5)
 
 
 if __name__ == "__main__":

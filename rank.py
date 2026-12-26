@@ -59,11 +59,24 @@ def best_sentence(q, w, text, limit=400):
     return best, score
 
 
+_RULING = re.compile(r"\b(?:majority opinion|opinion of the court|per curiam|judgment of the court)\b", re.I)
+_ASIDE = re.compile(r"\b(?:dissent\w*|concurr\w+|headnotes?|syllabus|arguments? of counsel)\b", re.I)
+_HOLDS = re.compile(r"\bwe (?:therefore |now |also )?(?:hold|conclude|reverse|affirm)\b|\bour holding\b", re.I)
+
+
+def asides(q, slices):
+    """Parts of a court opinion that are not the ruling. They often repeat a claim word for word that the court rejected."""
+    if _ASIDE.search(q.text) or not any(_RULING.search(s.title) for s in slices):
+        return set()
+    return {s.id for s in slices if _ASIDE.search(s.title)}
+
+
 def score_slices(q, slices):
     """[(score, slice, best sentence)] best first; stable for ties."""
     toks = [tokens(s.title + "\n" + s.content) for s in slices]
     w = idf([set(t) for t in toks], q.terms)
-    out = []
+    aside, out = asides(q, slices), []
+    ruling = aside or any(_RULING.search(s.title) for s in slices)
     for i, (s, t) in enumerate(zip(slices, toks)):
         c = coverage(q, w, t)
         body = s.content
@@ -77,8 +90,10 @@ def score_slices(q, slices):
             v = 0.7 * c + 0.2 * sc + 0.2 * title + (0.18 if q.wants_number and c else 0)
         if s.boiler:
             v *= 0.35
-        if s.title.startswith("Syllabus"):
-            v *= 0.6
+        if s.id in aside:
+            v *= 0.5
+        elif ruling and c >= 0.3 and _HOLDS.search(s.content):
+            v += 0.12
         if s.tokens < 6:
             v *= 0.6
         fy = _FILING.search(s.title)

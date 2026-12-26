@@ -477,6 +477,8 @@ def _rank_pages(q, who, cands, max_age, on_site):
         else:
             ev = trust.evidence(d)
             top, _ = rank.score_slices(claim, d.slices)
+            aside = rank.asides(claim, d.slices)            # never quote a dissent as if it were the ruling
+            top = [x for x in top if x[1].id not in aside] or top
             fit = who.fit(title, c["url"], ev["toks"][:4000])
             best, _, sent = top[0] if top else (0, None, "")
             if who.name and fit >= 0.3 and who.asks:    # quote what matters to this reader
@@ -512,18 +514,22 @@ def _rank_pages(q, who, cands, max_age, on_site):
             if "outdated" in codes or getattr(d, "changed", False):
                 why.append("Changed or replaced later, see warnings")
                 t -= 0.12
-                score -= 0.25 if "outdated" in codes else 0.05
+                score -= 0.25 if "outdated" in codes else 0.3 if day else 0.05
+            covers = False
             if day and d.timeline:
                 states = {dates.status_on(x, day) for _, x, _ in d.timeline}
-                if any(dates.covers(x, day) for _, x, _ in d.timeline):
+                covers = any(dates.covers(x, day) for _, x, _ in d.timeline)
+                if covers:
                     score += 0.35
+                    t += 0.1
                     why.append(f"States a period that includes {day.isoformat()}")
                 elif "in force" in states:
                     score += 0.1
                 elif "future" in states:
                     score -= 0.2
+                    t -= 0.2
                     why.append(f"Takes effect after {day.isoformat()}")
-            if best < weak and fit < 0.3:
+            if best < weak and fit < 0.3 and not covers:
                 why.append("No sentence clearly supports the query")
                 t -= 0.15
         score += rel + 0.55 * auth + (0.75 * fit * min(1, rel / 0.5) if who.name else 0)   # on topic first, then for whom

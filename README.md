@@ -7,6 +7,7 @@ the question, and says how far to trust it. Python 3.11+ standard library only; 
 
 ```bash
 python3 server.py --port 8787      # POST /find, /inspect, /open on 127.0.0.1
+bash demo.sh                       # before and after for each blocker; --step waits for Enter
 bash run-benchmark.sh              # local smoke check
 python3 tests/run_tests.py         # fixture sites plus the engine, about 15 s
 ```
@@ -44,7 +45,7 @@ on disk for a day, and an older one is used only if every engine is down.
 
 | Blocker | What the engine does |
 | --- | --- |
-| 2. Link does not back the claim | Judges slices against the quoted claim, puts the deciding sentence in `why` and in the outline, and says when no sentence supports the query. Separates majority opinion, dissent and headnotes. |
+| 2. Link does not back the claim | Puts a court's ruling above a dissent that repeats the claim word for word. Judges slices against the quoted claim, puts the deciding sentence in `why` and in the outline, and says when no sentence supports the query. Separates majority opinion, dissent and headnotes. |
 | 3. Pages give orders | Works out visibility from inline, embedded and same-site CSS; removes hidden or visible text addressed to AI agents and quotes it in an `injection` warning. An attack quoted in an article stays. |
 | 4. Locked pages look empty | Detects login walls, soft 404s and script-only pages served as 200, warns, and reads public alternates the page itself exposes. A supplied account is used only on its own host. |
 | 5. Old pages win | Extracts dates, flags pages that say they are outdated, builds a timeline of dated changes, and marks a page when a later one amends or suspends it. |
