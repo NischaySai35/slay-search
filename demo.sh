@@ -8,7 +8,7 @@ python3 tests/demo.py "$@" || exit $?
 case " $* " in *[0-9]*) exit 0 ;; esac          # the closing lines belong to the full demo only
 cat <<'END'
 Recorded results, 26 December 2026 (not measured by this demo)
-  Practice runs on the hub   12, 26, 41, 45, 51, 52, 54 of 55
-  Median, run 7              462 tokens a task
+  Practice runs on the hub   12, 26, 41, 45, 51, 52, 54, 54 of 55
+  Median, run 8              462 tokens a task
   Hold-out questions         19 of 23 first pieces hold the fact
 END

@@ -289,16 +289,20 @@ result. `/inspect` was 160 of 168 there, because the replay sends some calls bef
 as the grader sends them, `/inspect` is 168 of 168; in that test, with eight questions at once, 84 of 86 `/find` replies were identical and the other
 two differed below the first result. One page answers HTTP 403 each time (Statistics Canada).
 
-### Practice runs 6 and 7 (26 December): 52, then 54 of 55, median 462 tokens in both
+### Practice runs 6, 7 and 8 (26 December): 52, 54 and 54 of 55, median 462 tokens in all three
 
-Run 6 failed B9-2 (it had passed in run 5), B9-5 and H-MH-11. Run 7 failed only B9-5, so the first two fixes below held.
+Run 6 failed B9-2 (it had passed in run 5), B9-5 and H-MH-11. Runs 7 and 8 failed only B9-5, so the first two fixes below held.
 
 | Task | Cause | Fix (none names a task) | Sure? |
 | --- | --- | --- | --- |
-| B9-2 | Two readers were led to one page, and it was quoted for whoever asked last | The page is quoted for the reader it ranks higher for | Held in run 7 |
-| H-MH-11 | The Nobel page is headed "Sir Howard Florey"; our piece only had the full name | A page title that is a name is cited as the page gives it | Held in run 7 |
+| B9-2 | Two readers were led to one page, and it was quoted for whoever asked last | The page is quoted for the reader it ranks higher for | Held in runs 7 and 8 |
+| H-MH-11 | The Nobel page is headed "Sir Howard Florey"; our piece only had the full name | A page title that is a name is cited as the page gives it | Held in runs 7 and 8 |
 | B9-5, after run 6 | The allowance was quoted in words only ("one million") | A figure spelled out is followed by the page's own line in digits | Did not solve it |
-| B9-5, after run 7 | The encryption page opens with "always provides at-rest encryption for the following resources"; we knew only the order "encryption at rest" and never returned that line | Both word orders count, and a statement ending in a colon brings its list | A theory, not graded yet |
+| B9-5, after run 7 | The encryption page opens with "always provides at-rest encryption for the following resources"; we knew only the order "encryption at rest" and never returned that line | Both word orders count, and a statement ending in a colon brings its list | Did not solve it: run 8 was sent that line and still answered `missing_fact` |
+
+B9-5 stays open. The free tier in words and in digits, the memory range, the timeout, customer managed keys and the at-rest guarantee were all in the
+first pieces of run 8, so the missing fact is something else, or one of these in other words; the grade does not say. After run 7, none of the five engines at 54 of 55 had
+all four blocker 9 tasks either. Practice runs are finished.
 
 After these changes the seven question sets score as they did after run 5, and run 7's calls replayed on the new code give the same first results.
 

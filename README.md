@@ -53,20 +53,20 @@ on disk for a day, and an older one is used only if every engine is down.
 | 3. Pages give orders | Works out visibility from inline, embedded and same-site CSS; removes hidden or visible text addressed to AI agents and says so in an `injection` warning, without repeating the text. An attack quoted in an article stays. |
 | 4. Locked pages look empty | Detects login walls, soft 404s and script-only pages served as 200, warns, and reads public alternates the page itself exposes. A supplied account is used only on its own host. |
 | 5. Old pages win | Extracts dates, flags pages that say they are outdated, builds a timeline of dated changes, and marks a page when a later one amends or suspends it. |
-| 6. Spam looks like an answer | Demotes affiliate pages, listicles and near-copies; promotes pages reporting their own measurements. |
+| 6. Spam looks like an answer | Demotes affiliate pages, listicles and near-copies, and leaves them out when a page reports its own measurements. That page comes first. |
 | 9. Same results for everyone | Turns the role into extra searches and a ranking signal. Roles it does not know speak through their own words. |
 
 ## Results so far (26 December 2026)
 
 | Check | Result |
 | --- | --- |
-| Seven practice runs on the hub | 12, 26, 41, 45, 51, 52 and **54 of 55** solved. Run 7: median 462 tokens a task, 425 calls, none failed, slowest reply 3.7 s |
+| Eight practice runs on the hub | 12, 26, 41, 45, 51, 52, 54 and **54 of 55** solved. Run 8: median 462 tokens a task, 425 calls, none failed, slowest reply 4.1 s |
 | Hold-out questions, never tuned on | 19 of 23 first pieces hold the fact (15 of 23 before the last large round of changes) |
 | Six older question sets, used for tuning | 26 of 28, 29 of 30, 28 of 30, 27 of 28, 29 of 30 and 22 of 24 |
 | Unit and fixture checks | 51 of 51 |
 
-The one task still open is B9-5 (AWS Lambda for three readers), which no run has solved. A fix for its likely cause went in after run 7, so
-no graded run has tested it.
+The one task still open is B9-5 (AWS Lambda for three readers), which no run has solved. A fix for its likely cause went in after run 7;
+run 8 tested it, and the task still failed, so the cause is not known.
 
 How each number was measured, and what still fails, is in [NOTES.md](NOTES.md).
 
