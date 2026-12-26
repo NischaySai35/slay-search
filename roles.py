@@ -7,7 +7,7 @@ INTENTS = [
     (r"financ|cfo|account(?:ant|ing)|budget|billing|controller|treasur|economist", ["pricing", "billing cost free tier"],
      "pricing price prices cost costs billing billed charge charges fee fees free tier included budget invoice monthly spend"),
     (r"secur|ciso|infosec|risk|threat|soc analyst", ["security model isolation", "security encryption customer managed key", "data protection compliance"],
-     "security secure isolation isolated isolate sandbox encryption encrypt encrypted key keys kms vulnerability patch compliance threat attack tenant boundary protection hardening"),
+     "security secure isolation isolated isolate sandbox encryption encrypt encrypted key keys kms vulnerability patch compliance threat attack boundary protection hardening"),
     (r"engineer|develop|programmer|devops|sre\b|architect|cto|technical|software|platform", ["limits", "quotas memory cpu limits"],
      "limits limit memory cpu runtime api quota quotas configuration configure timeout concurrency architecture reference vcpu gib mb performance"),
     (r"legal|lawyer|counsel|attorney|paralegal|compliance", ["terms regulation", "compliance law"],
@@ -36,7 +36,7 @@ local open""".split())
 class Role:
     def __init__(self, role):
         self.name = (role or "").strip()
-        self.asks, self.terms = [], set()
+        self.asks, self.terms, self.wants = [], set(), ()
         if not self.name:
             return
         words = [w for w in re.findall(r"[A-Za-z][\w'-]+", self.name) if w.lower() not in _GENERIC and w.lower() not in STOP]
@@ -47,6 +47,7 @@ class Role:
             self.terms |= {stem(t) for t in terms.split()}
         if len(hits) != 1 and words:
             self.asks.insert(0, " ".join(words[:4]))
+        self.wants = tuple(dict.fromkeys([stem(w) for i in hits[:1] for w in i[2].split()] or sorted(self.own)))[:16]
         self.terms |= self.own
 
     def fit(self, title, url, text_tokens):

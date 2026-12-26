@@ -20,7 +20,7 @@ It is about 3,700 lines of Python with no dependencies. Run `python3 server.py -
 | Blocker | What goes wrong | What the engine does |
 | --- | --- | --- |
 | 2. The link does not back the claim | A page repeats the claim's words but rules the other way | Compares each piece with the quoted claim and shows the deciding sentence. In court opinions, the ruling ranks above a dissent that repeats the claim word for word. If no sentence supports the query, it says so. |
-| 3. Pages give orders | Text written for AI agents, often hidden, tells them what to report | Works out from the CSS what a person can see. Removes text that addresses AI agents, hidden or visible, and quotes it in a warning. An attack quoted in a news article stays. |
+| 3. Pages give orders | Text written for AI agents, often hidden, tells them what to report | Works out from the CSS what a person can see. Removes text that addresses AI agents, hidden or visible, and says so in a warning that does not repeat it. An attack quoted in a news article stays. |
 | 4. Locked pages look empty | A login page answers "200 OK" and "no replies to show" | Says that the content is locked, not missing, and reads the public copy if the page itself links to one. A supplied account is used only on its own site. |
 | 5. Old pages win | The rule was amended, suspended, or is not in force yet | Builds a timeline of dated changes, works out what holds on the day asked about, and marks the pages that a later one changed. |
 | 6. Spam looks like an answer | Copied affiliate lists fill the results | Spots affiliate links, lists and near-copies, and lowers their trust. Raises pages that report their own measurements. |
@@ -29,7 +29,9 @@ It is about 3,700 lines of Python with no dependencies. Run `python3 server.py -
 ## What is new
 
 - **Warnings are part of the answer.** The engine does not drop a problem silently. It tells the agent what was removed, locked,
-  outdated or not yet in force, with a quote, so the agent can explain its answer.
+  outdated or not yet in force, so the agent can explain its answer.
+- **It returns the rows, not the table.** A question gets a few table rows or sentences, each with an address that can be opened
+  again. In our local copy of the benchmark's calls, a solved task takes about 650 tokens.
 - **It judges what a person would see.** Hidden instructions are found by working out visibility (colour on background, off-screen
   position, zero size, clipping), not only by looking for known phrases.
 - **It answers "as of" a date.** "Newest page wins" is wrong when the newest rule starts next year. The engine reads the dates in
@@ -55,10 +57,10 @@ It is about 3,700 lines of Python with no dependencies. Run `python3 server.py -
 | Check | Result (26 December 2026) |
 | --- | --- |
 | Benchmark script, local check mode (`bash run-benchmark.sh`) | Passed |
-| `python3 tests/run_tests.py` | 23 of 23 passed. Covers all six blockers, bad input, slow sites, 20 calls at once and failing search engines |
+| `python3 tests/run_tests.py` | 26 of 26 passed. Covers all six blockers, bad input, slow sites, 20 calls at once and failing search engines |
 | `bash demo.sh` | 6 of 6 scenes as expected |
 | False alarms | No injection warning on 16 real pages, among them OWASP's pages on prompt injection and RFC 9110 |
-| Speed | `/find` usually 1 to 6 s, `/inspect` mostly under 1 s. Slowest `/find` seen: 14 s, under heavy parallel load (limit 20 s) |
+| Speed | `/find` usually 1 to 6 s, `/inspect` mostly under 1 s. With 12 calls at once the median is about 4 s, and `/find` always answers by about 12 s (limit 20 s) |
 
 ## How Produck was used
 

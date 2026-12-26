@@ -10,6 +10,7 @@ from collections import OrderedDict
 import dates
 import fetch
 import parse
+import passages
 import pdf
 import rank
 import search
@@ -21,7 +22,7 @@ import trust
 import web
 import work
 from roles import Role
-from textutil import clip, condense, tokens
+from textutil import clip, condense, find_dates, sentences, tokens
 
 PAGES = cf.ThreadPoolExecutor(96, thread_name_prefix="pages")
 PARTS = cf.ThreadPoolExecutor(48, thread_name_prefix="parts")     # stylesheets and alternates that a page load waits for
@@ -123,6 +124,9 @@ def _finish(page, p, account=None, depth=0):
         while rows and len(text) + len(rows[0]) < 3500:
             text += rows.pop(0) + "\n"
         sl.append(slicer.Slice("timeline", "section", "Timeline of dated changes on this page", text.strip()))
+    top = _top(p)
+    if top:
+        sl.insert(0, slicer.Slice("top", "section", clip(p.h1 or p.title, 80), top))
     seen, listed = set(), []
     for h, t, _, boiler in p.links:
         u = urllib.parse.urljoin(page.final_url, h).split("#")[0]
@@ -153,7 +157,6 @@ def _finish(page, p, account=None, depth=0):
         urls = signals.public_alternates(p, page)
         fs = {PARTS.submit(_alternate, u, account): (i, u) for i, u in enumerate(urls)}
         done, _ = cf.wait(fs, timeout=6)
-        found = []
         for f in sorted(done, key=lambda f: fs[f][0]):
             sub = None if f.exception() else f.result()
             if sub is None or sub.state in ("login", "missing", "empty"):
@@ -161,17 +164,35 @@ def _finish(page, p, account=None, depth=0):
             i, u = fs[f]
             new = [s for s in sub.slices if s.content[:200] not in have and s.tokens > 3]
             if new:
-                found.append(u)
                 warns += [x for x in sub.warnings if x["code"] == "injection"]
+                if state == "empty":                    # the text was one link away, so nothing is missing
+                    warns = [x for x in warns if x is not w]
             for s in new[:60]:
                 s.id = f"alt{i + 1}-{s.id}"
                 s.title = clip(f"From {urllib.parse.urlsplit(u).path}: {s.title}", 180)
                 sl.append(s)
-        if found:
-            warns.insert(1, signals._warn("other", "Read from public pages this page links to: " + ", ".join(found)))
     doc = Doc(page, p, sl)
     doc.warnings, doc.state, doc.date, doc.published, doc.timeline = warns, state, best, first, line
     return doc
+
+
+def _top(p):
+    """The heading and the first lines under it, with the byline and date that reading views drop."""
+    name = p.h1 or p.title
+    out, size, on = [name], 0, False
+    if not name or not any(b.type == "para" for b in p.blocks):
+        return ""
+    start = next((i for i, b in enumerate(p.blocks) if b.type == "heading" and b.text.strip() == p.h1.strip()), -1)
+    for b in p.blocks[start + 1:]:
+        if b.type == "heading" and size:
+            break
+        if b.type not in ("para", "li") or b.ugc or b.quote or len(b.text) < 5 or b.boiler and not find_dates(b.text):
+            continue
+        out.append(clip(b.text, 420))
+        size += len(out[-1])
+        if size > 330:
+            break
+    return "\n".join(out) if size else ""
 
 
 def _alternate(url, account):
@@ -266,9 +287,17 @@ def _filing(url, cik, accn):
     return doc
 
 
-MAX_OUTLINE = 60
-READ = 10           # seconds to download a page for /inspect and /open; the rest of the 20 is for parsing it
+READ = 10           # seconds to download a page for /inspect and /open
+RESULTS = 5
 _later = OrderedDict()          # url -> warnings learned from sibling pages during /find
+_asked = OrderedDict()          # (url, query) -> what the reader who was sent to that page by /find cares about
+
+
+def _remember(store, key, value, most=4000):
+    with _lock:
+        store[key] = value
+        while len(store) > most:
+            store.popitem(last=False)
 
 
 def _iso(d):
@@ -277,41 +306,49 @@ def _iso(d):
 
 def _warnings(url, doc):
     with _lock:
-        return (doc.warnings + [w for w in _later.get(fetch.clean_url(url), []) if w not in doc.warnings])[:12]
+        known = doc.warnings + list(_later.get(fetch.clean_url(url), []))
+    return [w for i, w in enumerate(known) if w not in known[:i]][:5]
+
+
+def _label(s):
+    """A short name for a passage: its nearest heading, or the table's caption."""
+    parts = s.title.split(" > ")
+    return clip(parts[0] + " > " + parts[-1] if s.ugc is False and len(parts) > 1 and re.match(r"Majority|Dissent|Concur|Syllabus", parts[0]) else parts[-1], 80)
 
 
 def inspect(url, query, account=None):
+    """The few passages of the page that answer the query, each small enough to open and cite."""
     doc = load(url, account, timeout=READ)
-    ranked, w = rank.score_slices(rank.focus(query), doc.slices)
+    with _lock:
+        role = _asked.get((_norm(url), query), ())
+    picked, ranked, q = passages.pick(query, doc.slices, extra=role, title=doc.title)
     warns = _warnings(url, doc)
     day = dates.as_of(query)
-    if day and doc.timeline:
-        notes = [(dates.status_on(t, day), t) for _, t, _ in doc.timeline]
-        late = [f"\"{clip(t, 110)}\" ({'not yet in force' if s == 'future' else 'already ended'})" for s, t in notes if s in ("future", "ended")]
+    if day and doc.timeline and len(doc.slices) < 80:
+        want = set(q.terms)
+        late = [f"\"{clip(t, 110)}\" ({'not yet in force' if s == 'future' else 'already ended'})" for _, t, _ in doc.timeline
+                for s in [dates.status_on(t, day)] if s in ("future", "ended") and len(want & set(tokens(t))) >= 2]
         if late:
             warns.append(signals._warn("other", f"On {day.isoformat()}: " + "; ".join(late[:2])))
-    out = []
-    for i, (v, s, sent) in enumerate(ranked[:MAX_OUTLINE]):
-        title = s.title
-        if i < 6 and sent and v > 0.25:
-            if s.kind == "section":
-                title += f" — \"{clip(sent, 200)}\""
-            elif sent.startswith("|"):
-                title += f" — closest row: {clip(sent, 160)}"
-        out.append({"slice_id": s.id, "kind": s.kind, "title": title, "tokens": s.tokens})
-    if len(ranked) > MAX_OUTLINE:
-        warns.append(signals._warn("partial", f"Outline lists the {MAX_OUTLINE} slices closest to the query out of {len(ranked)}. Inspect again with other words to see others."))
-    if query.strip() and ranked and ranked[0][0] < (0.2 if len(rank.focus(query).terms) <= 10 else 0.12) and doc.state is None:
-        warns.append(signals._warn("other", "Nothing on this page clearly addresses the query."))
-    return {"outline": out, "warnings": warns}
+    return {"outline": [{"slice_id": i, "kind": s.kind, "title": _label(s), "tokens": (len(c) + 3) // 4} for _, s, i, c in picked], "warnings": warns}
 
 
 def open_slice(url, slice_id, account=None):
     doc = load(url, account, timeout=READ)
-    for s in doc.slices:
-        if s.id == slice_id:
-            return {"slice_id": s.id, "kind": s.kind, "content": s.content, "date": _iso(doc.date), "warnings": _warnings(url, doc)}
-    raise EngineError("not_found", "No such slice. Call /inspect for this URL to list valid slice ids.")
+    hit = passages.find(doc.slices, slice_id)
+    if not hit:
+        raise EngineError("not_found", "No such slice. Call /inspect for this URL to list valid slice ids.")
+    s, text = hit
+    return {"slice_id": slice_id, "kind": s.kind, "content": text, "date": _iso(doc.date), "warnings": _warnings(url, doc)}
+
+
+def _canon(u):
+    """One address per page: mirrors and variants of well-known sites."""
+    m = re.match(r"https?://(?:\w+\.)?(?:m\.)?wikipedia\.org/wiki/([^?#]+)", u)
+    if m and re.match(r"https?://(?:en|www|m|en\.m)\.", u):
+        return "https://en.wikipedia.org/wiki/" + urllib.parse.quote(urllib.parse.unquote(m[1]).replace(" ", "_"), safe="/:(),'!*")
+    m = re.match(r"https?://(?:www\.python\.org/dev/peps|peps\.python\.org)/(?:pep-)?0*(\d{1,4})/?$", u)
+    return f"https://peps.python.org/pep-{int(m[1]):04d}/" if m else u
 
 
 def _norm(u):
@@ -325,9 +362,12 @@ def _merge(groups, limit):
     for i in range(max((len(g) for g in groups), default=0)):
         for g in groups:
             if i < len(g):
+                g[i]["url"] = _canon(g[i]["url"])
                 k = _norm(g[i]["url"])
                 if k in seen:
                     seen[k]["votes"] += 1
+                    if g[i].get("sure", 0) > seen[k].get("sure", 0):
+                        seen[k]["sure"] = g[i]["sure"]
                     seen[k]["snippet"] = seen[k]["snippet"] or g[i]["snippet"]
                 elif len(out) < limit:
                     seen[k] = {**g[i], "votes": 1, "pos": i}
@@ -339,8 +379,11 @@ def _named(q, c):
     """How much of the question an encyclopedia article's title names, 0 to 1, when every word of the title is in the question."""
     if not re.search(r"\bwikipedia\.org/wiki/", c["url"]):
         return 0.0
-    title = set(tokens(re.sub(r"\s+[-–—]\s+Wikipedia.*$", "", urllib.parse.unquote(c["url"].split("/wiki/", 1)[1]).replace("_", " "))))
-    return min(1.0, len(title) / 6) if len(title) >= 2 and title <= set(tokens(q.text)) else 0.0
+    words = tokens(urllib.parse.unquote(c["url"].split("/wiki/", 1)[1]).replace("_", " "))
+    title, asked = set(words), tokens(q.text)
+    if len(title) < 2 or not title <= set(asked):
+        return 0.0
+    return min(1.0, len(title) / 6 + (0.4 if asked[:len(words)] == words else 0))      # the question opens with its subject
 
 
 def _promising(cands, q, who):
@@ -411,34 +454,104 @@ def _siblings(found):
                 b.changed = True
 
 
-def find(query, role=None, freshness=None, source=None, account=None):
+def find(query, role=None, freshness=None, source=None, account=None, partial=None):
+    """Best sources first. `partial` receives a usable answer early, in case the caller runs out of time."""
     t0 = time.monotonic()
+    partial = {} if partial is None else partial
     who, q = Role(role), rank.Query(query)
     if source:
         jobs = [(sources.site_search, source, query, account)] + [(sources.site_search, source, f"{query} {a}", account) for a in who.asks[:2]]
         cands = _merge(search.gather(jobs, 8.5, pool=search.OUTER), 40)
+        partial["results"] = [_brief(c) for c in cands[:RESULTS]]
         _load_all(cands[:24], account, 4.5, True, soft=3)
         more = _site_links(cands, query)
         _load_all(more, account, 2.5, True)
         cands += [c for c in more if c.get("doc")]
         _siblings(cands)
     else:
-        texts = [query] + [f"{query} {a}" for a in who.asks[:1]]       # searches cost credits, or a keyless engine's patience
-        jobs = [(sources.primary, query), (sources.docs, query, who)] + [(web.web, a) for a in texts] + [(search.wikipedia, a) for a in texts]
-        groups = search.gather(jobs, 7, enough=12, soft=3.5, pool=search.OUTER)
-        if " v. " in query and not groups[0]:           # a case named without its citation
-            cites = sources.case_urls(" ".join(c["title"] + " " + c["snippet"] for g in groups[1:] for c in g[:6]))
-            groups[0] = [search.cand(u, "Court opinion (Caselaw Access Project)", via="primary") for u in cites[:2]]
-        if not any(groups):                             # every source was throttled or found nothing: ask again, more simply
-            groups = search.gather([(web.web, condense(query, 5), 4), (search.wikipedia, condense(query, 4))], 5, pool=search.OUTER)
-        cands = _promising(_merge(groups, 45), q, who)
-        _load_all(cands[:16], None, max(2.0, min(6.0, 13.5 - (time.monotonic() - t0))), False, soft=2.0)
+        named, sure = search.gather([(sources.primary, query)], 5, pool=search.OUTER)[0], []
+        if any(c.get("sure", 0) >= 0.9 for c in named):     # the question names its source: go there, and search no further
+            cands = _merge([named], 10)
+            partial["results"] = [_brief(c) for c in cands[:RESULTS]]
+            sure = [c for c in cands if c.get("sure", 0) >= 0.9]
+            _load_all(sure, None, max(2.0, min(6.0, 9.5 - (time.monotonic() - t0))), False, soft=2.0)
+            if not any(c.get("doc") for c in sure):
+                sure = []                                   # it does not answer: judge what others say
+        if not sure:
+            left = lambda most: max(1.5, min(most, 9.5 - (time.monotonic() - t0)))
+            texts = [query] + [f"{query} {a}" for a in who.asks[:1]]       # searches cost credits, or a keyless engine's patience
+            jobs = [(sources.docs, query, who)] + [(web.web, a) for a in texts] + [(search.wikipedia, a) for a in texts] + [(search.titled, query)]
+            groups = [named] + search.gather(jobs, left(6.5), enough=12, soft=3.0, pool=search.OUTER)
+            if " v. " in query and not named:               # a case named without its citation
+                cites = sources.case_urls(" ".join(c["title"] + " " + c["snippet"] for g in groups[1:] for c in g[:6]))
+                groups[0] = [search.cand(u, "Court opinion (Caselaw Access Project)", via="primary") for u in cites[:2]]
+            if not any(groups):                             # every source was throttled or found nothing: ask again, more simply
+                groups = search.gather([(web.web, condense(query, 5), 4), (search.wikipedia, condense(query, 4))], left(4), pool=search.OUTER)
+            cands = _promising(_merge(groups, 45), q, who)
+            partial["results"] = [_brief(c) for c in cands[:RESULTS]]
+            _load_all(cands[:11], None, left(5), False, soft=2.0)
     cands = [c for c in cands if c.get("dead") != "not_found"]
-    results = _rank_pages(q, who, cands, freshness, bool(source))
-    return {"results": results[:10]}
+    if not source:
+        _voted(cands)
+    if not source and not sure and "birth" in q.terms:
+        _hop(q, cands, max(1.0, 9.5 - (time.monotonic() - t0)))
+    if not source and sure:                             # the question names its source; copies of it only add conflicting figures
+        cands = [c for c in cands if c.get("sure") and c.get("doc")]
+    results = _rank_pages(q, who, cands, freshness, bool(source))[:RESULTS]
+    if who.name:
+        for r in results:
+            _remember(_asked, (_norm(r["url"]), query), who.wants)
+    return {"results": results}
+
+
+_NAMING = re.compile(r"\bnamed (?:after|for|in (?:honou?r|memory) of)\b|\bnamesake\b|\b(?:designed|discovered|founded|built|engineered|led) by\b|\bwhose company\b", re.I)
+
+
+def _person(doc):
+    """An article about one person: its first lines give the years of a life."""
+    lead = [b.text for b in doc.parsed.blocks[:400] if b.type == "para" and len(b.text) > 60 and ". " in b.text][:2]
+    life = re.compile(r"\bborn\b[^.]{0,60}\d{4}|\b\d{4}\s?[–-]\s?(?:\w+ \d{1,2}, |\d{1,2} \w+ |c\. ?)?\d{4}\)")
+    return any(life.search(t[:450]) and re.search(r"\b(?:was|is) an?\b", t) for t in lead)
+
+
+def _voted(cands):
+    """Wikipedia articles that several other results name in their title or snippet are likely the answer to 'which ...' questions."""
+    for c in cands:
+        if "wikipedia.org/wiki/" in c["url"]:
+            name = re.sub(r" \(.*", "", urllib.parse.unquote(c["url"].split("/wiki/", 1)[1]).replace("_", " "))
+            if len(name.split()) >= 2:
+                c["voted"] = sum(name in o["title"] + " " + o["snippet"] for o in cands if "wikipedia.org" not in o["url"])
+
+
+def _hop(q, cands, left):
+    """A birth year asked of someone the question only describes: follow the page's own link to the person."""
+    docs = [c["doc"] for c in sorted(cands, key=lambda c: -c.get("voted", 0) * (not _named(q, c))) if c.get("doc") and "wikipedia.org/wiki/" in c["url"]][:5]
+    have, found = {_norm(c["url"]) for c in cands}, {}
+    for n, d in enumerate(docs):
+        if _person(d):
+            continue
+        said = " ".join(s for b in d.parsed.blocks[:400] if b.type == "para" for s in sentences(b.text) if _NAMING.search(s))
+        for h, text, _, _ in d.parsed.links:
+            u = _canon(urllib.parse.urljoin(d.page.final_url, h).split("#")[0])
+            if len(text.split()) >= 2 and text[:1].isupper() and text in said and "/wiki/" in u and ":" not in u.split("/wiki/")[1] and _norm(u) not in have:
+                found.setdefault(u, {**search.cand(u, text, via="wikipedia"), "votes": 1, "pos": 0, "from": n})
+    new = list(found.values())[:6]
+    if new and left > 1.2:
+        _load_all(new, None, min(left, 4.0), False, soft=1.5)
+        for c in new:
+            d = c.get("doc")
+            if d and _person(d):
+                body = set(trust.evidence(d)["toks"])
+                c["hop"] = sum(t in body for t in q.terms) / (len(q.terms) or 1) * (1 if c["from"] == 0 else 0.7)
+                cands.append(c)
+
+
+def _brief(c):
+    return {"url": c["url"], "title": clip(c["title"] or c["url"], 90), "date": c["date"], "trust": 0.5, "why": "Not opened yet; ranked by its search listing."}
 
 
 def _rank_pages(q, who, cands, max_age, on_site):
+    source_site = on_site
     docs = [c for c in cands if c.get("doc")]
     dup = trust.duplicates([c["doc"] for c in docs], on_site)
     dup = {id(docs[i]): n for i, n in dup.items()}
@@ -447,6 +560,7 @@ def _rank_pages(q, who, cands, max_age, on_site):
     day, today = dates.as_of(q.text), dates.today()
     choosing = re.search(r"\b(?:which|best|should (?:we|i)|recommend|compare|vs|versus|choose|real test|benchmark)\b", q.text, re.I)
     proposal = any(c["via"] == "guess" for c in cands)
+    keys = {t for m in re.finditer(r"(?<![.?!:] )(?<!^)\b[A-Z][\w'’-]+", q.text) for t in tokens(m[0])} & set(q.terms)
     claim, weak = rank.focus(q.text), 0.3 if len(q.terms) <= 10 else 0.2
     rows = []
     for c in cands:
@@ -465,9 +579,14 @@ def _rank_pages(q, who, cands, max_age, on_site):
             score += (0.35 + 0.3 / (1 + c["pos"])) * (host == "peps.python.org")
         elif c["via"] == "docs" and auth >= 0.9:
             score += 0.55 / (1 + 0.35 * c["pos"])       # the vendor's own index picked it for this query
-        elif c["via"] == "wikipedia" and head < 0.45:
-            score -= 0.3                                # full-text search there matches passing mentions
-        score += 0.6 * _named(q, c)
+        if d and "birth" in q.terms and _named(q, c) and _person(d):
+            score += 0.6                                # born when? The article on that very person says so first
+        score += 0.9 * c.get("hop", 0) ** 2 + (0.12 * min(4, c.get("voted", 0)) if not _named(q, c) else 0)
+        if urllib.parse.urlsplit(c["url"]).path in ("", "/") and len(q.terms) > 2:
+            score -= 0.5                                # a front page answers no specific question
+        if who.name and re.search(r"/(?:tutorials?|quickstarts?|samples?|blog|how-?to)/", c["url"]):
+            score -= 0.3                                # a reader's overview, not a walk-through
+        score += 0.6 * _named(q, c) + 1.5 * c.get("sure", 0)
         nums = set(re.findall(r"(?<![\d.])\d{1,2}(?:\.\d+)?(?![\d.])", q.text))
         if nums & set(re.split(r"[/_-]", urllib.parse.urlsplit(c["url"]).path)):
             score += 0.15                               # /docs/18/ for "PostgreSQL 18"
@@ -482,7 +601,7 @@ def _rank_pages(q, who, cands, max_age, on_site):
             fit = who.fit(title, c["url"], tokens(c["snippet"]))
         else:
             ev = trust.evidence(d)
-            top, _ = rank.score_slices(claim, d.slices)
+            found, top, _ = passages.pick(q.text, d.slices, keep=2, title=d.title, extra=who.wants)
             aside = rank.asides(claim, d.slices)            # never quote a dissent as if it were the ruling
             top = [x for x in top if x[1].id not in aside] or top
             fit = who.fit(title, c["url"], ev["toks"][:4000])
@@ -493,7 +612,13 @@ def _rank_pages(q, who, cands, max_age, on_site):
                 top = []
             sent2, sc = max(((s, rank.best_sentence(claim, w, s)[1]) for _, _, s in top[:4] if s), key=lambda x: x[1], default=("", 0))
             sent = sent2 or sent
-            rel = 0.75 * min(1.2, best) + 0.25 * head + 0.2 * rank.coverage(q, w, ev["toks"])
+            best = max(best, 0.62 * found[0][0] if found else 0)        # how well its best passage answers
+            rel = 0.75 * min(1.3, best) + 0.25 * head + 0.2 * rank.coverage(q, w, ev["toks"])
+            if keys and found:                          # who or what the question names must be in the passages
+                shown = set(tokens(title + " " + " ".join(x[3] for x in found)))
+                score -= 0.5 * sum(t not in shown for t in keys) / len(keys)
+            if c["via"] == "wikipedia" and head < 0.45 and best < 0.55:
+                score -= 0.3                            # full-text search there matches passing mentions
             if ev["first"] >= 0.3 and auth < 0.9:
                 why.append("Reports its own measurements")
                 score += (0.45 if choosing else 0.1) * ev["first"]
@@ -538,7 +663,7 @@ def _rank_pages(q, who, cands, max_age, on_site):
             if best < weak and fit < 0.3 and not covers:
                 why.append("No sentence clearly supports the query")
                 t -= 0.15
-        score += rel + 0.55 * auth + (0.75 * fit * min(1, rel / 0.5) if who.name else 0)   # on topic first, then for whom
+        score += rel + (0.55 if source_site else 0.8) * auth + (0.75 * fit * min(1, rel / 0.5) if who.name else 0)   # on topic first, then for whom
         if who.name and fit >= 0.4:
             why.append(f"Fits {clip(who.name, 40)}")
         age = (today - date).days if date else None
@@ -553,16 +678,16 @@ def _rank_pages(q, who, cands, max_age, on_site):
         elif age is not None and re.search(r"\b(?:latest|newest|current|now|today|recent|most recent)\b", q.text, re.I):
             score += 0.12 * max(0, 1 - age / 730)
         text = "; ".join(why)
-        if sent and len(text) < 230:
-            text += (": " if text else "Says: ") + f"\"{clip(sent, 296 - len(text) - 12)}\""
-        rows.append((score, age, {"url": c["url"], "title": clip(title, 200), "date": _iso(date),
-                                  "trust": round(min(0.98, max(0.02, t)), 2), "why": clip(text or "Matches the query.", 300)}))
+        if sent and not text:
+            text = f"Says: \"{clip(sent, 110)}\""
+        rows.append((score, age, {"url": c["url"], "title": clip(title, 90), "date": _iso(date),
+                                  "trust": round(min(0.98, max(0.02, t)), 2), "why": clip(text or "Matches the query.", 130)}))
     rows.sort(key=lambda x: -x[0])
     if max_age and any(a is not None and a <= max_age for _, a, _ in rows):
         rows = [x for x in rows if x[1] is None or x[1] <= max_age]
     out, titles = [], set()
     for _, _, r in rows:                                # same page under two addresses
-        k = (fetch.host_of(r["url"]), r["title"].lower(), r["why"][-80:])
+        k = (fetch.host_of(r["url"]), r["title"].lower(), r["why"][-80:], r["date"])
         if k not in titles:
             titles.add(k)
             out.append(r)

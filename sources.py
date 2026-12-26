@@ -7,6 +7,7 @@ import urllib.parse
 
 import fetch
 import parse
+import releases
 import sec
 import search
 import trust
@@ -182,16 +183,16 @@ def case_urls(text):
 
 def cases(query):
     name = re.search(r"[A-Z][\w.'’ ]*? v\.? [A-Z][\w.'’]*(?: [A-Z][\w.'’]*)*", query)
-    return [cand(u, (name.group(0) if name else "Court opinion") + " (full opinion, Caselaw Access Project)", via="primary") for u in case_urls(query)]
+    return [{**cand(u, (name.group(0) if name else "Court opinion") + " (full opinion, Caselaw Access Project)", via="primary"), "sure": 0.9} for u in case_urls(query)]
 
 
 def rfcs(query):
-    return [cand(f"https://www.rfc-editor.org/rfc/rfc{n}.html", f"RFC {n}", via="primary")
+    return [{**cand(f"https://www.rfc-editor.org/rfc/rfc{n}.html", f"RFC {n}", via="primary"), "sure": 0.9}
             for n in dict.fromkeys(re.findall(r"\bRFC[\s-]?(\d{3,5})\b", query, re.I))][:3]
 
 
 def peps(query):
-    nums, via = re.findall(r"\bPEP[\s-]?(\d{1,4})\b", query, re.I), "primary"
+    nums, via, sure = re.findall(r"\bPEP[\s-]?(\d{1,4})\b", query, re.I), "primary", 0.9
     if not nums and not (re.search(r"\bpython\b", query, re.I) and re.search(r"\b(?:peps?|proposals?)\b", query, re.I)):
         return []
     data = json.loads(fetch.get("https://peps.python.org/api/peps.json", timeout=5).text)
@@ -204,9 +205,11 @@ def peps(query):
         done = re.search(r"\baccepted\b|\bfinal\b", query, re.I)
         scored = sorted(((len(q & s) - 1.5 * bool(done and data[n]["status"] not in ("Accepted", "Final", "Active")), sum(w[t] for t in q & s), n)
                          for n, s in titles.items()), reverse=True)
-        nums, via = [n for k, v, n in scored[:5] if v > 0 and k >= 2], "guess"       # by title only: to be judged like any other page
-    return [cand(f"https://peps.python.org/pep-{int(n):04d}/", f"PEP {n} – {data[str(int(n))]['title']}",
-                 f"Status: {data[str(int(n))]['status']}", via=via) for n in nums if str(int(n)) in data]
+        clear = scored[0][0] >= 3 and scored[0][0] > scored[1][0]       # one title names what the question describes
+        nums, via = [n for k, v, n in scored[:1 if clear else 5] if v > 0 and k >= 2], "primary" if clear else "guess"
+        sure = 0.9 if clear else 0
+    return [{**cand(f"https://peps.python.org/pep-{int(n):04d}/", f"PEP {n} – {data[str(int(n))]['title']}",
+                    f"Status: {data[str(int(n))]['status']}", via=via), "sure": sure} for n in nums if str(int(n)) in data]
 
 
 # Published page indexes of common projects, so official pages can be found without a search engine.
@@ -350,6 +353,7 @@ def docs(query, who=None):
 def primary(query):
     """Known public records the query names by citation, number or filing."""
     out = []
-    for group in search.gather([(cases, query), (rfcs, query), (peps, query), (sec.candidates, query)], 6):
+    for group in search.gather([(cases, query), (rfcs, query), (peps, query), (sec.candidates, query),
+                               (releases.candidates, query), (releases.proceedings, query)], 7):
         out += group
     return out

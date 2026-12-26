@@ -14,7 +14,7 @@ _LINK = re.compile(r"\b(?:amend(?:s|ed|ing|ment)?|suspend(?:s|ed|ing)?|suspensio
 _SELF_OLD = re.compile(
     r"\b(?:this|the) (?:[\w-]+ ){0,3}(?:page|document|version|article|policy|guide|post|release|documentation|notice|section|api|standard|specification|schedule|rule|order)s?\b[^.]{0,40}"
     r"\b(?:outdated|out of date|deprecated|superseded|replaced|archived|no longer (?:maintained|current|supported|in force|applies|updated|valid)|obsolete|withdrawn|unsupported)\b"
-    r"|\b(?:superseded|replaced|obsoleted) by\b|\b(?:has|have) been (?:superseded|deprecated|withdrawn|repealed)\b"
+    r"|^\W*(?:\w+:? )?(?:superseded|replaced|obsoleted) by\b|\b(?:it|this(?: [\w-]+){0,3}) (?:has been|was|is) (?:superseded|replaced|deprecated|withdrawn|repealed)\b"
     r"|\bthis (?:page |documentation )?is (?:for )?an? (?:old|older|archived|unsupported|previous) (?:version|release|copy)\b"
     r"|\b(?:newer|more recent|current|latest) version (?:of this (?:page|document|article|policy) )?is (?:available|here|at)\b", re.I)
 

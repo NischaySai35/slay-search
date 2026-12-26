@@ -387,7 +387,7 @@ class Parsed:
 
 
 UGC = re.compile(r"(?:^|[\s_-])(?:review|comment|reply|replies|testimonial|feedback|user-?post|guestbook|discussion|ugc|answer)s?(?:$|[\s_-]|\d)", re.I)
-BOILER = re.compile(r"(?:^|[\s_-])(?:cookie|breadcrumb|sidebar|navbar|menu|footer|share|social|newsletter|skip|toc|navbox|reflist|mw-editsection|reference|noprint|metadata)s?(?:$|[\s_-])", re.I)
+BOILER = re.compile(r"(?:^|[\s_-])(?:cookie|breadcrumb|sidebar|navbar|menu|footer|share|social|newsletter|skip|toc|navbox|reflist|mw-editsection|references|noprint|metadata)s?(?:$|[\s_-])", re.I)
 DROP = set("script style svg canvas iframe object select button input textarea datalist audio video math link meta head".split())
 
 
@@ -509,7 +509,8 @@ class _Walk:
             return
         if tag in DROP:
             return
-        if tag in ("a", "sup") and re.search(r"page-label|footnotemark|(^|\s)reference(\s|$)", a.get("class", "")):
+        if tag in ("a", "sup") and (re.search(r"page-label|footnotemark", a.get("class", "")) or re.search(r"(^|\s)reference(\s|$)", a.get("class", ""))
+                                    and (tag == "sup" or re.fullmatch(r"\s*\[?\w{1,3}\]\s*", n.text() or ""))):      # Sphinx gives every link this class
             return                                  # page and footnote markers would break exact quotes
         for k in ("title", "aria-label", "data-note", "data-prompt", "data-instructions"):
             if len(a.get(k, "")) > 25:

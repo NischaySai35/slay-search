@@ -2,6 +2,7 @@
 import math
 import re
 
+import signals
 from textutil import query_terms, sentences, tokens, wanted_part
 
 
@@ -14,10 +15,14 @@ class Query:
         wanted = wanted_part(self.text)          # "..., not a release note" names what to avoid
         self.terms = (query_terms(wanted) or query_terms(self.text))[:40]
         self.extra = [t for t in extra if t not in self.terms]
+        for pat, short in ((r"goals? for\b", "gf"), (r"goals? (?:against|conceded)", "ga"), (r"goal difference", "gd")):      # how tables head such columns
+            if re.search(r"\b" + pat, self.text, re.I):
+                self.terms.append(short)
         seq = [t for t in tokens(self.text)]
         self.pairs = {(a, b) for a, b in zip(seq, seq[1:]) if a in self.terms and b in self.terms}
         y = re.search(r"\b(?:FY|fiscal(?: year)?)\s?(20\d\d)\b", self.text, re.I) or re.search(r"\b(20\d\d)\b", self.text)
         self.year = y.group(1) if y else None
+        self.wants_date = bool(re.search(r"\b(?:when|years?|dates?|birth\w*|born|founded|opened|launch\w*|dedicat\w+|released?|history)\b", self.text, re.I))
         self.flow = bool(re.search(r"\b(?:revenue|sales|net income|earnings|expenses?|cash flows?|operating income|per share)\b", self.text, re.I))
         self.wants_number = bool(re.search(
             r"\b(how (many|much)|total|amount|number|price|cost|rate|limit|maximum|minimum|count|percent|millions?|"
@@ -71,10 +76,17 @@ def asides(q, slices):
     return {s.id for s in slices if _ASIDE.search(s.title)}
 
 
-def score_slices(q, slices):
+def score_slices(q, slices, dull=()):
     """[(score, slice, best sentence)] best first; stable for ties."""
-    toks = [tokens(s.title + "\n" + s.content) for s in slices]
+    toks = []
+    for s in slices:
+        text = s.title + "\n" + s.content
+        if s.words is None or s.words[0] != text:
+            s.words = (text, tokens(text))
+        toks.append(s.words[1])
     w = idf([set(t) for t in toks], q.terms)
+    if any(t not in dull for t in q.terms):         # words of the page's own title tell its parts apart badly
+        w = {t: v * (0.3 if t in dull else 1) for t, v in w.items()}
     aside, out = asides(q, slices), []
     ruling = aside or any(_RULING.search(s.title) for s in slices)
     for i, (s, t) in enumerate(zip(slices, toks)):
@@ -89,6 +101,8 @@ def score_slices(q, slices):
         if s.kind == "table":
             v = 0.7 * c + 0.2 * sc + 0.2 * title + (0.18 if q.wants_number and c else 0)
         if s.boiler:
+            v *= 0.35
+        if s.ugc and signals.poses(s.content):      # a review or comment dressed up as an official notice
             v *= 0.35
         if s.id in aside:
             v *= 0.5

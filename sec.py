@@ -7,6 +7,7 @@ from collections import Counter
 
 import fetch
 import parse
+from textutil import find_dates
 
 FACE = """CashAndCashEquivalentsAtCarryingValue CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents ShortTermInvestments
 MarketableSecuritiesCurrent CashCashEquivalentsAndShortTermInvestments AvailableForSaleSecuritiesDebtSecuritiesCurrent
@@ -52,6 +53,46 @@ def _entity(name):
     return None
 
 
+def filings(cik, query):
+    """[(document address, form, year end, filing date)] of the annual report the question is about, its longest document first."""
+    quarterly = re.search(r"\b10-?Q\b|\bquarterly report\b", query, re.I)
+    want = ("10-Q",) if quarterly else ("10-K", "10-K405", "20-F", "40-F")
+    day = max((d for d, _, _ in find_dates(query)), default=None)
+    m = re.search(r"\b(?:FY\s?|fiscal (?:year )?)?(20\d\d|19\d\d)\b", query, re.I)
+    year = int(m.group(1)) if m else day.year if day else None
+    top = json.loads(fetch.get(f"https://data.sec.gov/submissions/CIK{int(cik):010d}.json", timeout=5).text)["filings"]
+    def rows(f):
+        return [(f["reportDate"][i], f["filingDate"][i], f["form"][i], f["accessionNumber"][i], f["primaryDocument"][i])
+                for i in range(len(f["form"])) if f["form"][i] in want and f["reportDate"][i] and f["primaryDocument"][i]]
+    def match(rs):
+        if day and any(r[0] == day.isoformat() for r in rs):
+            return next(r for r in rs if r[0] == day.isoformat())
+        if year is None:
+            return rs[0] if rs else None
+        return next((r for r in rs if int(r[0][:4]) == year), None)
+    hit = match(rows(top["recent"]))
+    if not hit and year:
+        for part in top.get("files", []):               # older filings are listed in separate files
+            if part["filingFrom"][:4] <= str(year + 1) and part["filingTo"][:4] >= str(year):
+                hit = match(rows(json.loads(fetch.get("https://data.sec.gov/submissions/" + part["name"], timeout=5).text)))
+                if hit:
+                    break
+    if not hit:
+        return []
+    end, filed, form, accn, main = hit
+    base = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accn.replace('-', '')}/"
+    names = [main]
+    try:                                                # some companies file the statements as an exhibit
+        items = json.loads(fetch.get(base + "index.json", timeout=4).text)["directory"]["item"]
+        size = {x["name"]: int(x["size"] or 0) for x in items if re.search(r"\.html?$", x["name"]) and not re.match(r"R\d+\.", x["name"])}
+        big = max(size, key=size.get, default=main)
+        if big != main and size[big] > 2 * size.get(main, 0):
+            names.insert(0, big)
+    except (fetch.FetchError, ValueError, KeyError):
+        pass
+    return [(base + n, form, end, filed) for n in names]
+
+
 def candidates(query):
     if not re.search(r"\b(?:10-?K|20-?F|10-?Q|annual report|balance sheets?|SEC filing|form 10)\b", query, re.I):
         return []
@@ -78,6 +119,10 @@ def candidates(query):
             if hit:
                 year = re.search(r"\b(?:FY\s?)?(20\d\d)\b", query)
                 y = f"FY{year.group(1)} " if year else ""
+                found = filings(hit[0], query)
+                if found:
+                    return [{"url": u, "title": f"{hit[1]} {form} for the year ended {day}", "snippet": "", "date": filed, "via": "primary", "sure": 1.0 - 0.1 * i}
+                            for i, (u, form, day, filed) in enumerate(found)]
                 return [{"url": facts_url(hit[0]), "title": f"{hit[1]}: figures tagged in its {y}10-K filings (SEC XBRL company facts)",
                          "snippet": "Balance sheet, income statement and cash flow values as filed, by fiscal year.", "date": None, "via": "primary"}]
     return []

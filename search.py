@@ -9,7 +9,7 @@ import time
 import urllib.parse
 
 import fetch
-from textutil import clip, condense
+from textutil import STOP, clip, condense
 
 # Two pools: a source running in OUTER may wait for lookups in INNER, never for its own pool.
 OUTER = cf.ThreadPoolExecutor(96, thread_name_prefix="source")
@@ -70,6 +70,32 @@ def safe(fn, *a):
         return fn(*a) or []
     except Exception:
         return []
+
+
+def titled(query):
+    """Wikipedia articles whose exact title stands in the question."""
+    words = re.findall(r"[^\s,;:?!\"“”()]+", query)[:24]
+    names = []
+    for n in range(min(8, len(words)), 0, -1):
+        for i in range(len(words) - n + 1):
+            part = words[i:i + n]
+            if (n > 1 or len(words) < 4) and (part[0][:1].isupper() or part[0][:1].isdigit()) and part[-1].lower() not in STOP and len(" ".join(part)) > 4:
+                names.append(re.sub(r"['’]s$", "", " ".join(part)).rstrip("."))
+    names = list(dict.fromkeys(names))[:50]
+    if not names:
+        return []
+    page = fetch.get("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+        {"action": "query", "format": "json", "redirects": 1, "prop": "info|pageprops", "ppprop": "disambiguation", "titles": "|".join(names)}), timeout=4)
+    data = json.loads(page.text).get("query", {})
+    moved = {x["from"]: x["to"] for k in ("normalized", "redirects") for x in data.get(k, [])}
+    real = {p["title"] for p in data.get("pages", {}).values() if "missing" not in p and "pageprops" not in p and p.get("length", 0) > 2500}
+    out = []
+    for n in names:                                     # longest names first
+        t = moved.get(n, n)
+        t = moved.get(t, t)
+        if t in real and t not in out:
+            out.append(t)
+    return [{**cand("https://en.wikipedia.org/wiki/" + urllib.parse.quote(t.replace(" ", "_"), safe="/:(),'!*"), t, via="wikipedia"), "titled": 1} for t in out[:4]]
 
 
 def gather(jobs, timeout, enough=None, soft=None, pool=None):

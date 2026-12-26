@@ -3,23 +3,20 @@ import re
 
 from textutil import clip
 
-MAX_CHARS, MIN_CHARS, TABLE_CHARS = 1800, 90, 3200
+MAX_CHARS, MIN_CHARS, TABLE_CHARS = 1800, 90, 24000       # passages.py cuts these down to the part asked for
 
 
 class Slice:
-    __slots__ = ("id", "kind", "title", "content", "ugc", "quote", "boiler", "path")
+    __slots__ = ("id", "kind", "title", "content", "ugc", "quote", "boiler", "path", "words")
 
     def __init__(self, id, kind, title, content, ugc=False, quote=False, boiler=False, path=""):
         self.id, self.kind, self.title, self.content = id, kind, title, content
         self.ugc, self.quote, self.boiler, self.path = ugc, quote, boiler, path
+        self.words = None                           # (text, its tokens), filled in on first use
 
     @property
     def tokens(self):
         return (len(self.content) + 3) // 4
-
-
-def _slug(s):
-    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:40].strip("-")
 
 
 def _md(row):
@@ -42,6 +39,17 @@ def table_chunks(b):
     """[(first label, last label, markdown)]; every chunk repeats the header rows."""
     width = max(len(r) for r in b.rows)
     rows = [r + [""] * (width - len(r)) for r in b.rows]
+    for r in rows:                                  # filings print "$", "(" and ")" in cells of their own
+        for c in range(width - 1):
+            if r[c].strip() in ("$", "€", "£", "(", "$("):
+                j = next((j for j in range(c + 1, min(width, c + 3)) if r[j].strip()), None)
+                if j is not None:
+                    r[j], r[c] = r[c].strip() + r[j].strip(), ""
+        for c in range(1, width):
+            if r[c].strip() in (")", "%", ")%"):
+                j = next((j for j in range(c - 1, max(-1, c - 3), -1) if r[j].strip()), None)
+                if j is not None:
+                    r[j], r[c] = r[j].strip() + r[c].strip(), ""
     keep = [c for c in range(width) if any(r[c].strip() for r in rows)] or [0]
     rows = [[r[c] for c in keep] for r in rows]
     n = max(1, min(b.head, 3)) if len(rows) > 1 else 0
@@ -73,8 +81,6 @@ def build(parsed):
     def add(kind, title, content, blk, base=""):
         count["n"] += 1
         sid = base or f"s{count['n']}"
-        slug = _slug(title.split(" > ")[-1])
-        sid = f"{sid}-{slug}" if slug else sid
         k = used.get(sid, 0)
         used[sid] = k + 1
         slices.append(Slice(sid if not k else f"{sid}-{k + 1}", kind, title, content, blk.ugc, blk.quote, blk.boiler,

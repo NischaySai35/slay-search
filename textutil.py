@@ -1,5 +1,6 @@
 """Tokenising, sentence splitting and date parsing shared by every module."""
 import datetime as dt
+import functools
 import re
 
 STOP = set("""a an and are as at be been but by can did do does for from had has have how i if in into is it its
@@ -9,8 +10,15 @@ _WORD = re.compile(r"[a-z0-9]+(?:[.'’][a-z0-9]+)*", re.I)
 ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad\u180e\u202a-\u202e\u2066-\u2069]")
 
 
+_SAME = {"born": "birth", "birthplace": "birth", "founded": "found", "founding": "found", "established": "found", "founder": "founder",
+         "opening": "open", "opened": "open", "dedicated": "dedication", "designed": "architect", "designer": "architect",
+         "standings": "rank", "standing": "rank", "ranking": "rank", "rankings": "rank", "ranked": "rank"}
+
+
+@functools.lru_cache(200_000)
 def stem(w):
     w = w.lower().replace("’", "'")
+    w = _SAME.get(w, w)
     if w.endswith("'s"):
         w = w[:-2]
     if len(w) > 4 and not w[0].isdigit():

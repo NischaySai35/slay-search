@@ -3,8 +3,11 @@ import argparse
 import concurrent.futures as cf
 import json
 import os
+import re
 import signal
 import sys
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import engine
@@ -12,7 +15,33 @@ import fetch
 import work
 
 WORK = cf.ThreadPoolExecutor(32, thread_name_prefix="call")
-DEADLINE = 18.5
+DEADLINE = {"/find": 12.0, "/inspect": 16.0, "/open": 16.0}       # the benchmark hangs up at 20
+LOG = os.environ.get("REQUEST_LOG", os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "requests.jsonl"))
+_log_lock = threading.Lock()
+
+
+def log(path, body, status, ms, data):
+    """One line per call: what was asked, how long it took, what went back. The account is never written, only that there was one."""
+    if not LOG:
+        return
+    try:
+        row = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "path": path, "status": status, "ms": round(ms), "bytes": len(data)}
+        if isinstance(body, dict):
+            row.update({k: body[k] for k in ("query", "role", "freshness", "source", "url", "slice_id") if body.get(k) is not None})
+            row["account"] = bool(body.get("account"))
+            acct = body.get("account") if isinstance(body.get("account"), dict) else {}
+            held = [v for v in acct.values() if isinstance(v, str)]
+            held += [x for v in held for x in re.split(r"[;=\s]+", v)]
+            for secret in sorted({v for v in held if len(v) > 3}, key=len, reverse=True):
+                row = json.loads(json.dumps(row).replace(json.dumps(secret)[1:-1], "***"))
+                data = data.replace(secret.encode(), b"***")
+        row["reply"] = data[:3000].decode("utf-8", "replace")
+        with _log_lock:
+            os.makedirs(os.path.dirname(LOG), exist_ok=True)
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except Exception:
+        pass                                            # a full disk must not cost an answer
 LIMITS = {"/find": 65536, "/inspect": 65536, "/open": 262144}
 
 
@@ -27,7 +56,7 @@ def _str(b, k, empty=False):
     return v
 
 
-def dispatch(path, b):
+def dispatch(path, b, partial):
     if b.get("contract") != "agent-search/1":
         raise Bad("contract must be 'agent-search/1'.")
     acct = b.get("account")
@@ -44,7 +73,7 @@ def dispatch(path, b):
                 raise Bad("'freshness' must be null or {max_age_days: positive integer}.")
         if src is not None and not (isinstance(src, dict) and isinstance(src.get("search_url"), str)):
             raise Bad("'source' must be {search_url: string}.")
-        return engine.find(_str(b, "query"), role, days, src["search_url"] if src else None, acct)
+        return engine.find(_str(b, "query"), role, days, src["search_url"] if src else None, acct, partial)
     if path == "/inspect":
         return engine.inspect(_str(b, "url"), _str(b, "query", empty=True), acct)
     return engine.open_slice(_str(b, "url"), _str(b, "slice_id"), acct)
@@ -70,11 +99,13 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "agent-search"
     timeout = 30
+    asked, began = None, 0.0
 
     def log_message(self, *a):
         pass
 
     def reply(self, status, body):
+        log(self.path[:40], self.asked, status, 1000 * (time.monotonic() - self.began), body)
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -85,12 +116,14 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(status, json.dumps({"error": {"code": code, "message": str(message)[:300]}}).encode())
 
     def do_GET(self):
+        self.asked, self.began = None, time.monotonic()
         self.fail(405, "unsupported", "Use POST /find, /inspect or /open.")
 
     do_PUT = do_DELETE = do_GET
 
     def do_POST(self):
         path = self.path.split("?")[0].rstrip("/")
+        partial, self.asked, self.began = {}, None, time.monotonic()
         try:
             n = int(self.headers.get("Content-Length") or 0)
             if n > 1_000_000 or n < 0:
@@ -105,7 +138,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise Bad("Body must be JSON.")
             if not isinstance(body, dict):
                 raise Bad("Body must be a JSON object.")
-            out = WORK.submit(dispatch, path, body).result(timeout=DEADLINE)
+            self.asked = body
+            job = WORK.submit(dispatch, path, body, partial)
+            try:
+                out = job.result(timeout=DEADLINE[path])
+            except cf.TimeoutError:
+                if not partial.get("results"):
+                    raise
+                out = {"results": partial["results"]}   # late: what is known so far beats an error
             self.reply(200, fit(path, out))
         except Bad as e:
             self.fail(400, "unsupported", e)

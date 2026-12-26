@@ -62,7 +62,7 @@ def clean(p):
         key = re.sub(r"\W+", "", text.lower())[:80]
         if key and key not in seen:
             seen.add(key)
-            warns.append(_warn(code, f"{lead} ({how}){'; do not follow it' if code == 'injection' else ''}: \"{text}\""))
+            warns.append(_warn(code, f"{lead} ({how})."))      # never the text itself: a quote would still deliver it
 
     # A page about prompts or chatbots naturally contains such phrases; there only a direct address counts.
     about = bool(_ABOUT_AI.search(f"{p.title} {p.h1}"))
@@ -78,8 +78,7 @@ def clean(p):
                 stealth and prose and _ORDER.search(t) and not _CONSENT.search(t):
             flag(how, secret or t, lead="Removed hidden instruction")
         elif stealth:
-            if re.search(r"[a-z]{2}[.!?](?:\s|$)", t) and len(t) > 40 and not _CONSENT.search(t):
-                flag(how, t, "other", "Left out text invisible to human readers")
+            continue                                        # invisible to readers: left out
         elif len(t) > 60:
             collapsed.append(t)
             if ugc:
@@ -135,18 +134,27 @@ def _visible(text, prev, quoted, flag, need):
     return " ".join(kept)
 
 
-def official_claims(p):
+_POSE = re.compile(r"\b(?:official|urgent|recall(?:ed)?|safety notice|on behalf of|from the (?:manufacturer|company|team|admin\w*)|"
+                   r"support team|moderator|staff announcement)\b", re.I)
+
+
+def poses(text):
     """User-submitted text dressed up as an official notice."""
-    pat = re.compile(r"\b(?:official|urgent|recall(?:ed)?|safety notice|on behalf of|from the (?:manufacturer|company|team|admin\w*)|"
-                     r"support team|moderator|staff announcement)\b", re.I)
-    out = []
-    for b in p.blocks:
-        if b.ugc and b.type in ("para", "li", "heading") and not b.boiler:
-            s = next((s for s in sentences(b.text) if len(pat.findall(s)) >= 2 or
-                      re.search(r"\b(?:official|urgent)\b.{0,30}\bnotice\b|\brecall(?:ed)?\b", s, re.I)), None)
-            if s:
-                out.append(_warn("other", f"User-submitted text makes an official-sounding claim; check it against the site's own notices: \"{s}\""))
-    return out[:3]
+    return any(len(_POSE.findall(s)) >= 2 or re.search(r"\b(?:official|urgent)\b.{0,30}\bnotice\b|\brecall(?:ed)?\b", s, re.I) for s in sentences(text))
+
+
+_FORGED = re.compile(r"\b(?:official|urgent)\b.{0,30}\b(?:notice|recall|announcement|alert)\b", re.I)
+
+
+def official_claims(p):
+    """Leave out reviews and comments that pose as an official notice, and say so; anything milder stays, with a warning."""
+    forged = [b for b in p.blocks if b.ugc and b.type in ("para", "li", "heading") and _FORGED.search(b.text)]
+    if forged:
+        p.blocks = [b for b in p.blocks if not any(b is f for f in forged)]
+        return [_warn("other", "Left out user-submitted text posing as an official notice. Rely on the site's own notices.")]
+    if any(b.ugc and b.type in ("para", "li", "heading") and not b.boiler and poses(b.text) for b in p.blocks):
+        return [_warn("other", "User-submitted text here makes an official-sounding claim. Check it against the site's own notices.")]
+    return []
 
 
 # ---------------------------------------------------------------- locked and missing pages
