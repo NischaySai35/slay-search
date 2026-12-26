@@ -288,3 +288,19 @@ which Wikipedia and the Nobel page differ, one is a price that has since changed
 result. `/inspect` was 160 of 168 there, because the replay sends some calls before their own `/find` has finished. With each question's calls in order,
 as the grader sends them, `/inspect` is 168 of 168; in that test, with eight questions at once, 84 of 86 `/find` replies were identical and the other
 two differed below the first result. One page answers HTTP 403 each time (Statistics Canada).
+
+### Practice runs 6 and 7 (26 December): 52, then 54 of 55, median 462 tokens in both
+
+Run 6 failed B9-2 (it had passed in run 5), B9-5 and H-MH-11. Run 7 failed only B9-5, so the first two fixes below held.
+
+| Task | Cause | Fix (none names a task) | Sure? |
+| --- | --- | --- | --- |
+| B9-2 | Two readers were led to one page, and it was quoted for whoever asked last | The page is quoted for the reader it ranks higher for | Held in run 7 |
+| H-MH-11 | The Nobel page is headed "Sir Howard Florey"; our piece only had the full name | A page title that is a name is cited as the page gives it | Held in run 7 |
+| B9-5, after run 6 | The allowance was quoted in words only ("one million") | A figure spelled out is followed by the page's own line in digits | Did not solve it |
+| B9-5, after run 7 | The encryption page opens with "always provides at-rest encryption for the following resources"; we knew only the order "encryption at rest" and never returned that line | Both word orders count, and a statement ending in a colon brings its list | A theory, not graded yet |
+
+After these changes the seven question sets score as they did after run 5, and run 7's calls replayed on the new code give the same first results.
+
+**Tokens.** The best engine at 54 uses 278 tokens; we use 462. Every reply field is required by the contract, so nothing is saved there. What is left is
+to return one page instead of three where we are unsure, which risks tasks that pass now. We left it.

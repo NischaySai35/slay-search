@@ -11,7 +11,7 @@ agent-search is a local search engine made for agents. It has three calls:
 - `/inspect` lists the small pieces of a page, closest to the question first, with warnings about the page.
 - `/open` returns one piece: a section, a table or a chart.
 
-It is about 5,400 lines of Python with no dependencies. Run `python3 server.py --port 8787`. No API key is needed; it uses Tavily first when you have it.
+It is about 5,400 lines of Python with no dependencies, and it solved **54 of 55** tasks in our seventh practice run. Run `python3 server.py --port 8787`. No API key is needed; it uses Tavily first when you have it.
 
 ## How each blocker is solved
 
@@ -31,8 +31,8 @@ It is about 5,400 lines of Python with no dependencies. Run `python3 server.py -
 - **Warnings are part of the answer.** The engine does not drop a problem silently. It tells the agent what was removed, locked,
   outdated or not yet in force, so the agent can explain its answer.
 - **It returns the rows, not the table.** A question gets a few table rows or sentences, each with an address that can be opened
-  again. In practice run 5 the median task took 462 tokens; engines near the top of the board
-  used between 278 and 1,013.
+  again. In practice run 7 the median task took 462 tokens. The four other engines
+  at 54 of 55 on the board that day used 278, 534, 717 and 970.
 - **It judges what a person would see.** Hidden instructions are found by working out visibility (colour on background, off-screen
   position, zero size, clipping), not only by looking for known phrases.
 - **It answers "as of" a date.** "Newest page wins" is wrong when the newest rule starts next year. The engine reads the dates in
@@ -58,9 +58,10 @@ It is about 5,400 lines of Python with no dependencies. Run `python3 server.py -
 | Check | Result (26 December 2026) |
 | --- | --- |
 | Benchmark script, local check mode (`bash run-benchmark.sh`) | Passed |
-| Practice runs on the hub, in order | 12, 26, 41, 45 and 51 of 55 solved. Run 5: median 462 tokens a task, no failed call, slowest reply 4.5 s |
-| Our own questions, scored before any tuning on them | 23 of 28, 23 of 30, 15 of 24 and 19 of 23, as the engine stood each time. The last one is the finished engine; the version before it scored 15 of 23 |
-| `python3 tests/run_tests.py` | 48 of 48 passed. Covers all six blockers, bad input, slow sites, 20 calls at once, failing search engines and errors in the middle of a search |
+| Seven practice runs on the hub, in order | 12, 26, 41, 45, 51, 52 and 54 of 55 solved. Run 7: median 462 tokens a task, 425 calls, none failed, slowest reply 3.7 s |
+| Hold-out questions, never tuned on | 19 of 23 first pieces hold the fact. The same questions gave 15 of 23 before the last large round of changes |
+| Our other question sets, first look before tuning on them | 23 of 28, 23 of 30 and 15 of 24, as the engine stood each time. After tuning: 26, 29 and 22 |
+| `python3 tests/run_tests.py` | 51 of 51 passed. Covers all six blockers, bad input, slow sites, 20 calls at once, failing search engines and errors in the middle of a search |
 | `bash demo.sh` | 6 of 6 scenes as expected |
 | False alarms | No injection warning on 16 real pages, among them OWASP's pages on prompt injection and RFC 9110 |
 | Speed | `/find` usually 1 to 6 s, `/inspect` mostly under 1 s. With 12 calls at once the median is about 4 s, and `/find` always answers by about 12 s (limit 20 s) |
@@ -74,12 +75,15 @@ It is about 5,400 lines of Python with no dependencies. Run `python3 server.py -
 - The published practice prompts guided the work. Sending them through the engine by hand led to the direct lookups, the resting
   search engines and better ranking of tables.
 
-The code was written with Claude Code.
+**Built with Claude Code.** A person set the goals and the rules and started every practice run. Claude Code wrote the code, the tests and
+the documents. No answer to a practice task is stored in the engine: every fix is a general rule, and each of the seven runs showed which rules were still missing.
 
 ## Known limits
 
 - The injection and spam rules can miss new wording. Text hidden by scripts is not recognised as hidden.
 - Keyless search engines limit use. Under heavy load, open-web answers get thinner.
+- One practice task, B9-5 (AWS Lambda for three readers), was not solved in any of the seven runs. A fix for its likely cause went in after
+  run 7 and no graded run has tested it.
 - Questions with several steps ("the person the river is named for…") are followed one link deep, for birth dates only. Longer chains should be
   split by the agent.
 - On questions we had never tuned for, about one in five first pieces still misses the fact. Prices on long pricing pages are the most common miss.

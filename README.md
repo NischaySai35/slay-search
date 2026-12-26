@@ -60,13 +60,19 @@ on disk for a day, and an older one is used only if every engine is down.
 
 | Check | Result |
 | --- | --- |
-| Practice runs 1 to 5 on the hub | 12, 26, 41, 45 and 51 of 55 solved. Run 5: median 462 tokens a task, slowest reply 4.5 s |
-| Fresh questions, scored once on the finished engine | 19 of 23 first pieces held the fact (15 of 23 for the version before) |
-| Five older question sets, used for tuning | 26 of 28, 29 of 30, 28 of 30, 27 of 28 and 29 of 30 |
-| Unit and fixture checks | 48 of 48 |
-| Run 5's calls replayed twice | same `/find` and `/open` replies; `/inspect` the same when calls keep the grader's order |
+| Seven practice runs on the hub | 12, 26, 41, 45, 51, 52 and **54 of 55** solved. Run 7: median 462 tokens a task, 425 calls, none failed, slowest reply 3.7 s |
+| Hold-out questions, never tuned on | 19 of 23 first pieces hold the fact (15 of 23 before the last large round of changes) |
+| Six older question sets, used for tuning | 26 of 28, 29 of 30, 28 of 30, 27 of 28, 29 of 30 and 22 of 24 |
+| Unit and fixture checks | 51 of 51 |
+
+The one task still open is B9-5 (AWS Lambda for three readers), which no run has solved. A fix for its likely cause went in after run 7, so
+no graded run has tested it.
 
 How each number was measured, and what still fails, is in [NOTES.md](NOTES.md).
+
+## How it was built
+
+The engine was built with Claude Code: a person set the goals and the rules and started every practice run; Claude Code wrote the code, the tests and these documents.
 
 ## Files
 
