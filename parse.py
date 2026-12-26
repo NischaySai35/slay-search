@@ -473,6 +473,8 @@ class _Walk:
         t = node_or_text if isinstance(node_or_text, str) else node_or_text.text()
         t = " ".join(t.split())
         if t:
+            if not isinstance(node_or_text, str) and (node_or_text.tag in ("pre", "code") or next(node_or_text.iter("pre"), None)):
+                how += ", code"
             if how == "noscript":
                 self.p.noscript.append(t)
             else:

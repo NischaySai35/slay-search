@@ -1,1 +1,2 @@
 - 2026-12-26 M1 done: server with /find, /inspect, /open, fetcher, parser, slicer, open-web search; smoke check passes. Next: M2 hidden-instruction and login-wall detectors, fixtures, test runner.
+- 2026-12-26 M2 done: hidden-instruction, login-wall and soft-404 detectors, account login, public alternates, fixtures and tests/run_tests.py. Next: M3 search_url candidates, dates and timeline, spam, roles, claim sentences.
