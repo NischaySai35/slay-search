@@ -13,7 +13,7 @@ ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad\u180e\u202a-\u202
 _SAME = {"born": "birth", "birthplace": "birth", "founded": "found", "founding": "found", "established": "found", "founder": "founder",
          "opening": "open", "opened": "open", "dedicated": "dedication", "designed": "architect", "designer": "architect",
          "standings": "rank", "standing": "rank", "ranking": "rank", "rankings": "rank", "ranked": "rank",
-         "orthodoxy": "orthodox", "politics": "politic", "political": "politic", "indigent": "poor", "attorney": "lawyer", "counsel": "lawyer",
+         "indigent": "poor", "attorney": "lawyer", "counsel": "lawyer",
          "supplied": "provide", "supply": "provide"}
 
 
@@ -23,6 +23,8 @@ def stem(w):
     w = _SAME.get(w, w)
     if w.endswith("'s"):
         w = w[:-2]
+    if len(w) > 6 and w.endswith(("ics", "ical")):      # politics, political, politic; statistics, statistical
+        w = w[:-1] if w.endswith("ics") else w[:-2]
     if len(w) > 4 and not w[0].isdigit():
         for suf, rep in (("ies", "y"), ("sses", "ss"), ("ing", ""), ("ed", ""), ("ly", ""), ("es", "e"), ("s", "")):
             if w.endswith(suf) and len(w) - len(suf) >= 3 and not (suf == "s" and w.endswith(("ss", "us", "is"))):

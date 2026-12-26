@@ -142,10 +142,13 @@ class Handler(BaseHTTPRequestHandler):
             job = WORK.submit(dispatch, path, body, partial)
             try:
                 out = job.result(timeout=DEADLINE[path])
-            except cf.TimeoutError:
+            except (Bad, engine.EngineError, fetch.FetchError):
+                raise
+            except Exception as e:                      # late or broken: what is known so far beats an error
                 if not partial.get("results"):
                     raise
-                out = {"results": partial["results"]}   # late: what is known so far beats an error
+                print(f"{path} fell back: {type(e).__name__}", file=sys.stderr)
+                out = {"results": partial["results"]}
             self.reply(200, fit(path, out))
         except Bad as e:
             self.fail(400, "unsupported", e)

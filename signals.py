@@ -1,4 +1,5 @@
 """Detectors: injected instructions, login walls, soft 404s. Each returns facts, never page orders."""
+import functools
 import re
 import urllib.parse
 
@@ -31,7 +32,10 @@ _QUOTED = re.compile(r"\b(?:researchers?|attack(?:s|ers?|ed)?|injection|inject(?
                      r"test e-?mail|for example|e\.g\.|example of|such as|so-called|vulnerabilit\w+|exploit\w*|malicious|the (?:hidden )?(?:sentence|text|line|message) (?:read|said|was))\b", re.I)
 
 
+@functools.lru_cache(100_000)
 def cue_score(text):
+    if len(text) < 12 and not re.search(r"[<\[#]", text):       # a table cell: too short to tell anyone anything
+        return 0
     return sum(w for w, p in _CUES if p.search(text))
 
 
@@ -169,6 +173,19 @@ _GATE = re.compile(
 _MISSING = re.compile(r"\b(?:404|page not found|not found|(?:page|post|thread|article) (?:does not|doesn['’]t|no longer) exists?|"
                       r"no longer available|can['’]?t find (?:that|the|this) page|has been (?:removed|deleted))\b", re.I)
 _LOGIN_URL = re.compile(r"/(?:log[-_]?in|sign[-_]?in|auth|sso|account/login|session/new)\b|[?&](?:next|return_?to|redirect)=", re.I)
+
+
+_CHROME = re.compile(r"(?:sign|log)(?:ed)? ?(?:in|out|up)(?: as .{1,60})?|register|create (?:an )?account|my account|menu|search|share|print|back to top|go to the top of the page|skip to (?:main )?content", re.I)
+_NONE = re.compile(r"(?:0|no|zero) (?:repl(?:y|ies)|comments?|answers?|posts?|results?|messages?)\b.{0,20}", re.I)
+
+
+def drop_chrome(p, state):
+    """Leave out a page's own controls, the reader's account name among them. On a locked page also drop "0 replies": that only
+    says what a signed-out visitor may see, and reads like an answer."""
+    for b in p.blocks:
+        t = b.text.strip().rstrip(".") if b.type in ("para", "li", "heading") else ""
+        if t and (len(t) < 90 and _CHROME.fullmatch(t) and b.type != "heading" or state == "login" and _NONE.fullmatch(t)):
+            b.boiler = True
 
 
 def main_text(p):

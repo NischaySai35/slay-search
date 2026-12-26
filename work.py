@@ -7,6 +7,7 @@ import threading
 import time
 
 import parse
+import pdf
 
 BIG = 60_000
 _pool, _lock = None, threading.Lock()
@@ -32,7 +33,7 @@ def start():
         if _pool is None:
             os.environ.setdefault("PYTHONWARNINGS", "ignore::UserWarning:multiprocessing.resource_tracker")
             ctx = mp.get_context("forkserver")
-            ctx.set_forkserver_preload(["parse"])
+            ctx.set_forkserver_preload(["parse", "pdf"])
             _pool = cf.ProcessPoolExecutor(max(2, min(6, (os.cpu_count() or 2) - 1)), mp_context=ctx, initializer=_init, initargs=(os.getpid(),))
             for _ in range(6):
                 _pool.submit(parse.parse, "<p>warm</p>")
@@ -51,3 +52,12 @@ def parse_html(text, css=""):
         return _pool.submit(parse.parse, text, css).result(timeout=12)
     except (cf.BrokenExecutor, cf.TimeoutError, RuntimeError, OSError):
         return parse.parse(text, css)
+
+
+def pdf_pages(body):
+    if len(body) < BIG or _pool is None:
+        return pdf.pages(body)
+    try:
+        return _pool.submit(pdf.pages, body).result(timeout=12)
+    except (cf.BrokenExecutor, cf.TimeoutError, RuntimeError, OSError):
+        return pdf.pages(body)

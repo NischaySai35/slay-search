@@ -41,7 +41,7 @@ def first_party(query, host):
     words = re.findall(r"\b[A-Za-z][A-Za-z0-9]+\b", query)
     caps = [w for w in words if not w.islower()]
     names = {w.lower() for w in caps or words}
-    names -= set("the a an in of for on what which best news docs help support blog online free world data www web mobile kitchen paid plan".split())
+    names -= set("the a an in of for on what which best news docs help support blog online free world data www web paid plan".split())
     own = site(host).split(".")[0]
     if own in names or any(l in names for l in labels if l != own and l in ("aws", "azure", "cloud")):
         return 1.0

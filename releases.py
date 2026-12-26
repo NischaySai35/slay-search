@@ -105,7 +105,7 @@ _EARLIER = re.compile(r"\b(?:previous|prior|preceding|earlier|second|penultimate
 
 
 def candidates(query):
-    if not (_ASKS.search(query) and _WHEN.search(query)) or re.search(r"\b(?:PEP|proposal)\b", query, re.I):
+    if not (_WHEN.search(query) and (_ASKS.search(query) or re.search(r"[A-Za-z] v?\d+\.\d+\b(?!\.\d)", query))) or re.search(r"\b(?:PEP|proposal)\b", query, re.I):
         return []
     for pat, name, load, lts, index in _PROJECTS:
         if not re.search(rf"\b(?:{pat})\b", query, re.I):

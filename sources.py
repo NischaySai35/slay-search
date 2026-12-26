@@ -194,7 +194,7 @@ def rfcs(query):
 
 def peps(query):
     nums, via, sure = re.findall(r"\bPEP[\s-]?(\d{1,4})\b", query, re.I), "primary", 0.9
-    if not nums and not (re.search(r"\bpython\b", query, re.I) and re.search(r"\b(?:peps?|proposals?)\b|\baccepted python\b", query, re.I)):
+    if not nums and not (re.search(r"\bpython\b", query, re.I) and re.search(r"\b(?:peps?|proposals?)\b|\baccepted\b", query, re.I)):
         return []
     data = json.loads(fetch.get("https://peps.python.org/api/peps.json", timeout=5).text)
     if not nums:
@@ -204,7 +204,8 @@ def peps(query):
         for t in q:
             w[t] = 1 / (1 + sum(t in s for s in titles.values()))
         done = re.search(r"\baccepted\b|\bfinal\b", query, re.I)
-        scored = sorted(((len(q & s) + 0.9 * len(q & s) / (len(s) or 1) + any(x in query for x in re.findall(r"\w+ [^\w\s,.–-]+ \w+", data[n]["title"])) - 1.5 * bool(done and data[n]["status"] not in ("Accepted", "Final", "Active")), sum(w[t] for t in q & s), n)
+        gone = () if re.search(r"\b(?:superseded|rejected|withdrawn|deferred|original|earlier)\b", query, re.I) else ("Superseded", "Rejected", "Withdrawn", "Deferred")
+        scored = sorted(((len(q & s) + 0.9 * len(q & s) / (len(s) or 1) + any(x in query for x in re.findall(r"\w+ [^\w\s,.–-]+ \w+", data[n]["title"])) - 1.5 * bool(done and data[n]["status"] not in ("Accepted", "Final", "Active") or data[n]["status"] in gone), sum(w[t] for t in q & s), n)
                          for n, s in titles.items()), reverse=True)
         clear = scored[0][0] >= 3 and scored[0][0] > scored[1][0] + 0.1       # one title names what the question describes
         nums, via = [n for k, v, n in scored[:1 if clear else 5] if v > 0 and k >= 2], "primary" if clear else "guess"
@@ -217,7 +218,7 @@ def peps(query):
 # {p} is the product name after the vendor name. Entries ending in llms.txt are indexes made for agents.
 _INDEX = [
     (r"cloudflare", ["https://developers.cloudflare.com/{p}/llms.txt", "https://developers.cloudflare.com/llms.txt"]),
-    (r"aws|amazon web services", ["https://aws.amazon.com/{p}/pricing/", "https://docs.aws.amazon.com/llms.txt"]),
+    (r"aws|amazon web services|(?-i:Amazon(?= [A-Z]))", ["https://aws.amazon.com/{p}/pricing/", "https://docs.aws.amazon.com/llms.txt"]),
     (r"google cloud|gcp", ["https://cloud.google.com/{p}/pricing", "https://docs.cloud.google.com/{p}/docs", "https://docs.cloud.google.com/{p}/docs/resources"]),
     (r"azure", ["https://azure.microsoft.com/en-us/pricing/details/{p}/", "https://learn.microsoft.com/en-us/azure/{p}/"]),
     (r"vercel", ["https://vercel.com/llms.txt"]), (r"stripe", ["https://docs.stripe.com/llms.txt"]),
@@ -307,6 +308,19 @@ def docs(query, who=None):
     if nested:
         extra = [u for u in dict.fromkeys(nested) if u not in listed][:3]
         listed.update(zip(extra, search.gather([(_links_of, u) for u in extra], 4)))
+    if pages and not nested and not role:           # a manual's contents page may list chapters only: look inside the likeliest ones
+        fits = lambda t: len([x for x in tokens(re.sub(r"^[\d.]+", "", t)) if x in want and x not in vendor])
+        seq = f" {' '.join(tokens(query))} "
+        exact = any(len(n) > 1 and f" {' '.join(n)} " in seq for u in pages for _, t in listed[u] for n in [tokens(re.sub(r"^[\d.]+", "", t))])
+        subs = {}
+        for u in pages:
+            for l, t in listed[u]:
+                name = tokens(re.sub(r"^[\d.]+", "", t))
+                if 0 < fits(t) and len(name) <= 3 and l not in listed and urllib.parse.urlsplit(l).netloc == urllib.parse.urlsplit(u).netloc:
+                    subs[l] = max(subs.get(l, 0), fits(t) / len(name))
+        if not exact and subs:
+            extra = sorted(subs, key=lambda l: (-subs[l], l))[:4]
+            listed.update(zip(extra, search.gather([(_links_of, u) for u in extra], 3)))
     scored, df, bag = {}, {}, {}
     topic, asked = set(want) - vendor, set(re.findall(r"20\d\d", query))
     roots = {u for u in jobs if re.search(r"//[^/]+/(?:llms\.txt)?$", u)}

@@ -94,7 +94,7 @@ def filings(cik, query):
 
 
 def candidates(query):
-    if not re.search(r"\b(?:10-?K|20-?F|10-?Q|annual report|balance sheets?|SEC filing|form 10)\b", query, re.I):
+    if not re.search(r"\b(?:10-?K|20-?F|10-?Q|annual report|balance sheets?|SEC filing|form 10|statements? of (?:consolidated )?(?:financial (?:position|condition)|operations|income|earnings|cash flows?)|(?:income|cash flows?) statements?|consolidated statements?)\b", query, re.I):
         return []
     q = re.sub(r"['’]s\b", "", query)
     names = []

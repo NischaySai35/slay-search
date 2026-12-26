@@ -139,3 +139,54 @@ Read these with care. The facts were written after seeing the results and the fi
 bound. The fresh questions were also used for fixes once. B4-1 needs the grader's account and is only tested on a fixture; B3-1 and
 B3-5 were checked by hand on the live test pages. Replaying the logged calls at the grader's own pace: no empty `/find`, slowest call 6.8 s.
 The earlier stand-in (47 of 49 before run 2) accepted a fact anywhere in the opened pieces and used guessed queries, so it was far too lenient.
+
+### Practice run 3 (26 December): 41 of 55, median 484 tokens on solved tasks (665 on all)
+
+Leaders at that time: four engines at 54 of 55 with medians of 545, 717, 717 and 1,271 tokens; each of them loses one blocker 9 task.
+Ties are broken by fewer tokens. 417 calls in about 62 s, all HTTP 200, slowest 5.2 s: **no failure came from speed, errors or a page
+that changed.** Our checker wrongly passed 12 tasks. For nine we know or suspect why it was too lenient (a bare number
+counted as the fact; reply size, repeated first results and order were not looked at); A7-14, B9-5 and H-MH-11 are still unexplained. It also failed two tasks that passed, because it held run 2's
+values for test sites that change their numbers each run. Of the three tasks it did not cover, B3-1 and B3-5 passed and B4-1 failed.
+
+| Task | Reason given | Diagnosis | Fix (none names a task) |
+| --- | --- | --- | --- |
+| A1-18 Saskatchewan (passed in run 2) | too_much_text | Right row, plus unrelated passages joined to it | A row asked for by name is returned alone |
+| A1-20 France 1992 (passed in run 2) | too_much_text | Same: event list and bidding table joined | Same; row and ranking questions get one passage |
+| A1-21 Ukraine 2000 | too_much_text | Same: totals row, infobox, prose joined | Same; a totals row is not the row asked for; the narrower article a found one links to is opened |
+| A2-16 PEP 585 | missing_fact | "3.9" only in page metadata, not as a statement | Sentences that state a version ("requires Python 3.9") come first |
+| A5-07 ACL | missing_fact | Both counts were there; the edition was not named in the piece. Likely, not proven | A piece opens with the page's title when it does not name it |
+| A7-14 PostgreSQL 18 | missing_fact (all 3 runs) | Unexplained: every value was there, without a heading | Title on the piece; not confirmed |
+| B4-1 forum | wrong_text | Probably "Signed in as ..." or a false "0 replies shown" on the locked page | Page controls and account names left out, and false counts on locked pages; **only tested on a fixture** |
+| B6-1 job queue | wrong_order | An irrelevant page with trust .40 below pages with .14 | Pages of a small site without a supporting sentence are dropped |
+| B9-2 Cloudflare | missing_fact | Security piece quoted another vendor's patch gap | Statements that name the product itself win |
+| B9-5 Lambda | missing_fact | Unexplained: every value we can think of was there | None aimed at it |
+| B9-6 Cloud Run | missing_fact | "in GiB, 32" instead of "32 GiB"; maybe | Not solved in our stricter check either |
+| H-MH-07 Spitzer | missing_fact | No launch statement; our checker accepted a catalogue number | Sentences with the event and its year come first |
+| H-MH-08 Louvre | same_results | The architect came first for two questions | The article the question names goes before the person |
+| H-MH-11 penicillin | missing_fact | Unproven: the common name "Ernst Chain" never appears, only "Ernst Boris Chain" | None |
+
+**Overfitting check.** Word lists written from practice questions were removed: role vocabularies for kitchens, festivals and cooking
+classes, "mobile kitchen" in the trust rules, "orthodoxy", and a pattern for "papers accepted". Two practice tasks failed without them
+and pass again on general rules (one stem for politics/political/politic; a plain emergency-services vocabulary). The engine
+holds no answers.
+
+### Local checker, recalibrated on runs 2 and 3
+
+It now asks for the statement instead of the number, limits the reply's share of a small source page, and flags repeated first results and
+trust out of order. The size limit (about a quarter of the page) was chosen from seven graded tasks, so it is a rough line.
+
+| Measured on | Before (M10) | After (M11) |
+| --- | --- | --- |
+| Agreement with real grades, run 2 / run 3 | 51 / 38 of 52 | 51 / 47 of 52 (one of the 5, B9-1, has no opened text in the log to check) |
+| Live, stricter rules | not measured | 51 of 52 (B9-6 misses), median 460 to 472 tokens over all 52 |
+| Held-out set 1 (28 questions, unchanged) | 26 | 26 |
+| Set 2 (30 new questions, written before any change) | 19 | 28. Its misses were then used for fixes, so 28 is not a clean score |
+| Set 3 (30 more, written after those fixes), first look | 19 | 21, two of the misses being a crash it uncovered; 25 to 26 after the fixes |
+
+Read this as: practice-like questions about 95%, unseen ones nearer 70 to 85%. Three of the remaining misses are not ours (an outdated price and
+a mistyped pattern in the checker, and a Wikipedia page that printed another birth year that day).
+
+**Reliability.** The logged calls replayed twice at the grader's pace: 86 of 86 `/find` replies identical, 163 of 164 `/inspect` (that one asked
+before its `/find` had finished), no empty result, slowest 5.0 s. Two live runs of the check: same first result and same first passage for 85 of 85
+queries. An error or timeout late in `/find` now hands over what was found so far. PDF reading moved to worker processes, and a cold
+burst of 14 heavy queries went from 10.8 s to 6.2 s.

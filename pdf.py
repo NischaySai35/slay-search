@@ -58,8 +58,8 @@ def _cmap(data):
 
 
 def pages(data, max_pages=400, budget=6.0):
-    """[text per page], stopping at the time budget. Empty for scanned or encrypted files."""
-    end = time.monotonic() + budget
+    """[text per page], stopping at a budget of its own computing time, so a busy machine reads as far as an idle one. Empty for scanned or encrypted files."""
+    end = time.thread_time() + budget
     if b"/Encrypt" in data[-4000:] or not data.startswith(b"%PDF"):
         return [], False
     objs = {int(n): b for n, _, b in _OBJ.findall(data)}
@@ -103,7 +103,7 @@ def pages(data, max_pages=400, budget=6.0):
         parent = ref(b, b"Parent")
         return got or (fonts(objs.get(parent, b""), depth + 1) if parent and depth < 8 else {})
     for n in plist[:max_pages]:
-        if time.monotonic() > end:
+        if time.thread_time() > end:
             return out, True
         b = objs[n]
         m = re.search(rb"/Contents\s*(\[.*?\]|\d+\s+\d+\s+R)", b, re.S)

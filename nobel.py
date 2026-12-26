@@ -5,7 +5,7 @@ import re
 
 import fetch
 from search import cand
-from textutil import query_terms, tokens
+from textutil import STOP, query_terms, tokens
 
 _API = "https://api.nobelprize.org/2.1/laureates?limit=1500"
 _FIELDS = (("physics", r"physics"), ("chemistry", r"chemistry"), ("medicine", r"medicine|physiology"), ("peace", r"peace"),
@@ -66,7 +66,10 @@ def candidates(query):
     w = {t: math.log(1 + len(rows) / (1 + sum(t in r["words"] | r["all"] for r in rows))) for t in want}
     def score(r):
         named = [t for t in want if t in r["words"]]
+        why = [t for t in tokens(r["why"]) if t not in STOP]
+        near = sum(a in want and b in want and a != b for a, b in zip(why, why[1:]))        # "discovery of the neutron" word for word
         v = sum(w[t] * (1.2 if t in r["words"] else 1 if t in r["said"] else 0.6 if t in r["all"] else 0) for t in want)
+        v += 2 * near
         if places:
             v += 6 if any(p == s or p in s.split(", ") for p in places for s in r["spots"]) else -4
         v += sum(3 for t in want if t in " ".join(r["spots"]).split())      # a birthplace named without the word "born"

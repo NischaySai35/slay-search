@@ -486,6 +486,89 @@ def slow_site_search_stays_in_time():
     assert time.time() - t < 15
 
 
+def modules():
+    sys.path.insert(0, os.path.dirname(HERE))
+    import engine, fetch, parse, passages, server, signals, slices, textutil
+    return engine, fetch, parse, passages, server, signals, slices, textutil
+
+
+def picked(html, query, title=""):
+    _, _, parse, passages, _, _, slices, _ = modules()
+    p = parse.parse(html)
+    return passages.pick(query, slices.build(p), title=title or p.title or p.h1 or "")[0]
+
+
+@test
+def one_row_answers_a_row_question():
+    rows = "".join(f"<tr><td>{i}</td><td>{n}</td><td>{i}</td><td>{i + 2}</td><td>{2 * i + 2}</td></tr>" for i, n in enumerate("Avaria Borland Cestia Dorne Elvia Farland Gondal Hyrkan Istria Jorvik Kelland".split(), 1))
+    filler = "".join(f"<h2>Event {i}</h2><p>The games in the summer had an overall total of {i} medal events and every country sent a team to the table of nations.</p>" for i in range(14))
+    html = f"<title>Island Games</title><h1>Island Games</h1>{filler}<h2>Medal table</h2><table><tr><th>Rank</th><th>Nation</th><th>Gold</th><th>Silver</th><th>Total</th></tr>{rows}<tr><td colspan=2>Totals (11 entries)</td><td>66</td><td>88</td><td>154</td></tr></table><h2>References</h2><p>Island Games medal table, Gondal total medals. Retrieved 2 May 2020.</p>"
+    got = picked(html, "Island Games overall medal table Gondal total medals")
+    assert len(got) == 1 and "| 7 | Gondal | 7 | 9 | 16 |" in got[0][3], got
+    assert "Totals" not in got[0][3] and "Event" not in got[0][3] and "Retrieved" not in got[0][3] and len(got[0][3]) < 260, got[0][3]
+
+
+@test
+def statement_beats_a_stray_number():
+    filler = "".join(f"<h2>Mission history {i}</h2><p>The Orrery telescope mission history has many launch plans, and launch year estimates moved often in phase {i}. Report 2001-0{i}A lists them.</p><p>{'Engineers wrote about the mission history of the telescope. ' * 9}</p>" for i in range(1, 9))
+    html = f"<title>Orrery telescope</title><h1>Orrery telescope</h1>{filler}<h2>Flight</h2><p>{'It weighed as much as a small car and was built by hand. ' * 12}</p><p>Orrery was launched on 25 August 2003 from the coast.</p>"
+    got = picked(html, "Orrery telescope launch year mission history")
+    assert "launched on 25 August 2003" in got[0][3], got
+
+
+@test
+def typed_pages_and_split_prices_read_whole():
+    engine, _, parse, _, _, _, slices, textutil = modules()
+    para = "   The server adds one line of plain prose here to fill the page out\n   and then goes on to a second line that ends the paragraph right here.\n\n"
+    text = "\n                      A Protocol for Lending Umbrellas\n\n" + para * 40 + "4.1.  Key\n\n   The key is joined with the fixed string \"258EAFA5-\n   E914-47DA\" and its longest allowed length is 64\n   octets.\n\n" + para * 30
+    p = engine._typed(parse.parse("<html><body><pre>" + text + "</pre></body></html>"))
+    whole = "\n".join(s.content for s in slices.build(p))
+    assert "258EAFA5-E914-47DA" in whole and "64 octets" in whole and "Umbrellas" in p.title, (p.title, whole[-300:])
+    p = parse.parse("<h1>Plans</h1><h2>Pro</h2><p>For growing teams that need more room.</p><p>From</p><p>$25</p><p>/ month</p><dl><dt>Seats:</dt><dd>12</dd></dl>")
+    whole = "\n".join(s.content for s in slices.build(p))
+    assert "From $25 / month" in whole and "Seats: 12" in whole, whole
+
+
+@test
+def page_chrome_and_false_counts_stay_out():
+    _, _, parse, _, _, signals, slices, _ = modules()
+    p = parse.parse("<h1>Pump trips</h1><p>Signed in as ana_b</p><p>My pump trips after an hour of work.</p><p>0 replies shown.</p>")
+    signals.drop_chrome(p, "login")
+    kept = " ".join(s.content for s in slices.build(p) if not s.boiler)
+    assert "ana_b" not in kept and "0 replies" not in kept and "My pump trips" in kept, kept
+
+
+@test
+def broken_step_still_returns_results():
+    """An error late in /find hands over what was found so far."""
+    _, _, _, _, server, _, _, _ = modules()
+    real = server.dispatch
+
+    def broken(path, body, partial):
+        partial["results"] = [{"url": "https://example.org/a", "title": "A", "date": None, "trust": 0.5, "why": "Found."}]
+        raise KeyError("pos")
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    server.dispatch = broken
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{web.server_port}/find", json.dumps({"contract": "agent-search/1", "query": "a"}).encode(), {"Content-Type": "application/json"})
+        got = json.load(urllib.request.urlopen(req, timeout=10))
+    finally:
+        server.dispatch = real
+        web.shutdown()
+    assert [r["url"] for r in got.get("results", [])] == ["https://example.org/a"], got
+
+
+@test
+def one_address_per_page():
+    engine = modules()[0]
+    for a, b in (("https://aws.amazon.com/cn/sqs/pricing/", "https://aws.amazon.com/sqs/pricing/"), ("https://docs.cloud.google.com/a/b?hl=de", "https://docs.cloud.google.com/a/b"),
+                 ("https://x.org/p?id=4&utm_source=z", "https://x.org/p?id=4"), ("https://x.org/p?id=4", "https://x.org/p?id=4")):
+        assert engine._canon(a) == b, (a, engine._canon(a))
+    c = engine._right_version([{"url": "https://www.postgresql.org/docs/15/datatype-money.html"}], "PostgreSQL 16 monetary types")
+    assert c[0]["url"].endswith("/docs/16/datatype-money.html"), c
+
+
 @test
 def web_search_survives_engines_failing():
     """No network: the engines are stand-ins that refuse, break, mislead or answer."""

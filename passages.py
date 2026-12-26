@@ -20,8 +20,27 @@ _TERMS = re.compile(r"\bfree tier\b|\bfree (?:per|requests)|\bincluded per\b|\bm
 _RULE = re.compile(r"\b(?:cannot|must|may not|shall|no (?:state|official|person|one)|is (?:not |un)?(?:constitutional|entitled|required)|we (?:hold|conclude)|there is no)\b", re.I)
 
 
+_EVENT = {"launch": r"launch\w*", "open": r"open(?:ed|ing|s)?|inaugurat\w+", "found": r"found(?:ed|ing|ation)|establish\w+", "dedicat": r"dedicat\w+",
+          "releas": r"releas\w+", "complet": r"complet\w+", "sign": r"signed|signing", "establish": r"establish\w+|founded", "inaugurat": r"inaugurat\w+|opened"}
+
+
 # "born 26 April 1917", "(April 26, 1917 – May 16, 2019)"
 _LIFE = re.compile(r"\bborn\b[^.]{0,60}\d{4}|\b\d{4}\s?[–—-]\s?[^()\n]{0,30}\b\d{4}\)", re.I)
+
+
+def _states(q):
+    """A test for sentences that state the asked event or version outright, or None. "At its launch in 2003" does; a report number does not."""
+    out = []
+    deeds = tokens(re.sub(r"(?i)\b(?:co-?)?founders?\b|\bopeners?\b", " ", q.text))
+    event = [v for k, v in _EVENT.items() if any(t.startswith(k) for t in deeds)]
+    if event and q.wants_date and "birth" not in q.terms:                          # both the deed and the year
+        e, y = "(?:" + "|".join(event) + ")", r"\b(?:1[5-9]|20)\d\d\b"
+        out.append(rf"\b{e}[^.\n]{{0,90}}{y}|{y}[^.\n]{{0,90}}\b{e}")
+    if "version" in q.terms:
+        out.append(r"\b(?:requires?|needs?|since|from|with|until|in|as of|before|than) (?:[A-Z]\w+ |version |release )+v?\d+\.\d+|\bversion: \d+\.\d+")
+    if re.search(r"\bnamesakes?\b|\bnamed (?:after|for)\b|\bgave (?:his|her|its|their) name\b|\borigin of (?:the |its )?name\b", q.text, re.I) and "birth" not in q.terms:
+        out.append(r"\b(?:re)?named (?:it |them )?(?:after|for|in (?:honou?r|memory) of)\b|\bnamesake\b|\bin honou?r of\b|\bnamed\b[^.\n]{0,60}\b(?:after|honou?r)\b")
+    return re.compile("|".join(out), re.I) if out else None
 
 
 def _kind(q):
@@ -31,11 +50,13 @@ def _kind(q):
         tests += [_MONEY, _TERMS]
     if terms & _LIMIT:
         tests.append(_SIZE)
-    if {"paper", "accept"} <= terms:
-        tests.append(re.compile(r"\b\d[\d,]{2,}\s+(?:\w+\s+){0,2}papers (?:were )?accepted|\baccepted \d[\d,]{2,}", re.I))
-    if "version" in terms:
-        tests.append(re.compile(r"\b\d+\.\d+\b"))
-    if q.wants_date:
+    nouns = [t for t in q.terms if len(t) > 3 and not t.isdigit()]
+    if nouns and re.search(r"\b(?:how many|number of|count|total)\b|\b(?:accepted|received|sold|killed|employed|enrolled)\b", q.text, re.I):
+        tests.append(re.compile(r"\b\d[\d,]*\s+(?:\w+\s+){0,2}?(?:" + "|".join(map(re.escape, nouns)) + r")\w*", re.I))      # "2,296 papers"
+    states = _states(q)
+    if states:
+        tests.append(states)
+    elif q.wants_date:
         tests.append(_YEAR)
     return lambda text: 1.3 if any(t.search(text) for t in tests) else 1.0
 
@@ -100,6 +121,8 @@ def _pick_rows(q, s, rows, w):
             v *= 0.45 + 0.55 * fit
             if len(label) <= 8 and f" {' '.join(label)} " in seq:
                 v *= 1.7                                # the row is named word for word
+        if label and label[0] == "total" and f" {' '.join(label)} " not in seq:
+            v *= 0.3                                    # the sum of all rows is not the row asked for
         return v * kind(rows[i]) * (1 if any(_NUM.search(c) for c in rows[i].split("|")[2:]) else 0.6)
     got, left, top = [], set(terms), 0.0
     while len(got) < MAX_ROWS:
@@ -122,11 +145,20 @@ def _table(q, s, w, v):
     tot = sum(w.get(t, 1) for t in q.terms) or 1
     shown = set(tokens(" ".join([head, s.title, *cols[:1]] + [rows[i] for i in got])))
     named = sum(w.get(t, 1) for t in shown & set(q.terms)) / tot
-    seq = " " + " ".join(tokens(q.text)) + " "
+    seq, named_row = " " + " ".join(tokens(q.text)) + " ", False
+    names = " " + " | ".join(" ".join(tokens(x)) for x in re.findall(r"[A-Z][\w'’.-]+(?: (?:of |and |the )*[A-Z][\w'’.-]+)*", q.text)) + " "
     for i in got:                                       # "Total current assets" asked for by that very name
-        label = next((tokens(c) for c in _cells(rows[i]) if c), [])
+        label = next((tokens(c) for c in _cells(rows[i]) if re.search(r"[^\W\d]", c)), [])
+        if set(label) <= q.dull:                        # the page's own subject names no row in particular
+            continue
         if len(label) >= 2 and f" {' '.join(label)} " in seq:
             v += 0.06 * min(6, len(label))
+        if label and f" {' '.join(label)} " in names and not named_row and (q.wants_number or re.search(r"\b(?:table|row|standings|ranking)s?\b", q.text, re.I)):
+            named_row = True
+            v += 0.4                                    # the row headed by the name asked about, not one that mentions it
+    name = tokens(re.sub(r" \((?:rows|part) .*\)$", "", s.title).split(" > ")[-1].split(": ")[0])
+    if len(name) >= 2 and f" {' '.join(name)} " in seq and not set(name) <= q.dull:
+        v += 0.12                                       # the table under the very heading asked for
     if _BALANCE.search(q.text):
         flat = "\n".join(rows).lower()
         if re.search(r"\| *total assets\b", flat) and re.search(r"\| *total (?:current liabilities|liabilities and)\b", flat):
@@ -165,7 +197,9 @@ def _text(q, s, w, v):
             opts = [(each[j] + 0.2 * (j > b), j == b + 1, j) for j in (a - 1, b + 1) if 0 <= j < len(us) and size + len(us[j][1]) <= room]
             if not opts or b - a >= 8:
                 break
-            _, _, j = max(opts)
+            grade, _, j = max(opts)
+            if b - a >= 2 and grade - 0.2 * (j > b) < 0.25 * each[i]:
+                break                                   # nothing near it adds to the point
             a, b, size = min(a, j), max(b, j), size + len(us[j][1])
         c = rank.coverage(q, w, [t for x in bags[a:b + 1] for t in x])
         best.append((0.55 * each[i] + 0.45 * c, a, b))
@@ -253,14 +287,18 @@ def _together(out, slices):
     return out
 
 
+_UNIT = re.compile(r"[$€£]\s?\d|\d[\d,.]*\s?(?:[KMGT]i?B?\b|ms\b|s\b|min\w*|sec\w*|hours?|days?|%|v?CPUs?)")
+
+
 def _firm(text):
     """0..2: whether a statement gives a figure, and says what it applies to."""
-    return bool(re.search(r"\d", text)) + bool(re.search(r"\benforced\b|\beach\b.{0,60}\bevery other\b|\b(?:variables?|requests?|invocations?)\b|\bincluded\b.*\badditional\b", text, re.I))
+    return bool(re.search(r"\d", text)) + bool(re.search(r"\benforced\b|\beach\b.{0,60}\bother\b|\bto (?:en|de)crypt\b|\bencrypts?\b|\b(?:requests?|invocations?|operations)\b|\bincluded\b.*\badditional\b", text, re.I))
 
 
 def _concerns(query, slices, facets, title):
     """For a reader with a known profession: the best sentence or row on each thing that profession checks. [(score, slice, id, content)]"""
     dull = set(tokens(title))
+    own = set(rank.Query(query).terms) & dull            # the product itself
     asked = set(rank.Query(query).terms) - dull
     n, found = len(slices) or 1, []
     for f, pat in enumerate(facets):
@@ -276,7 +314,7 @@ def _concerns(query, slices, facets, title):
                 if label:
                     at = max(label, key=lambda i: (_firm(rows[i]), -i))
                     few = sorted({at, *label[:2]}) if len(rows[at]) < 300 else [at]        # a price list is read by its first lines
-                    hits.append((base + 0.1 + 0.25 * _firm(rows[at]), s, "r" + ".".join(map(str, few)), rows[at]))
+                    hits.append((base + 0.1 + 0.25 * _firm(rows[at]) - 0.3 * (not _UNIT.search(rows[at]) and bool(re.search(r"\|\s*\d+\s*\|", rows[at]))), s, "r" + ".".join(map(str, few)), rows[at]))
                 continue
             us = units(s.content)
             fits = [(_firm(u), -i) for i, (_, u) in enumerate(us) if len(u) < 700 and test.search(u)]
@@ -288,7 +326,7 @@ def _concerns(query, slices, facets, title):
                     a, b = (a + 1, b) if a < i else (a, b - 1)
                 while b + 1 < len(us) and us[b + 1][1].startswith("- ") and sum(len(x) for _, x in us[a:b + 2]) < 520:
                     b += 1                              # the rest of a short list belongs with it
-                hits.append((base + 0.25 * firm + 0.3 * (len(asked & set(tokens(" ".join(x for _, x in us[max(0, i - 5):i + 1])))) > 0), s, f"{a}-{b}", u))
+                hits.append((base + 0.25 * firm + 0.2 * bool(own & set(tokens(u))) + 0.3 * (len(asked & set(tokens(" ".join(x for _, x in us[max(0, i - 5):i + 1])))) > 0), s, f"{a}-{b}", u))
         if hits:
             found.append((f, max(hits, key=lambda h: h[0])))
     out = []
@@ -304,6 +342,23 @@ def _concerns(query, slices, facets, title):
             if hit and not any(hit[1] in x[3] or x[3] in hit[1] for x in out):
                 out.append((v, s, i, hit[1]))
     return out, len(found)
+
+
+_BACK = re.compile(r"(?:references|external links|see also|further reading|bibliography|citations|footnotes|works cited|table of contents|contents)", re.I)
+
+
+def _row_found(q, best):
+    """The table row that was asked for by name is the answer: anything beside it only makes the reader look twice."""
+    _, s, i, c = best
+    if s.kind != "table" or "~r" not in i:
+        return False
+    asked = set(tokens(q.text))
+    head, cols, rows = table_parts(c)
+    for r in rows:
+        cells = [set(tokens(x)) for x in _cells(r)[:3]]
+        if any(x and x <= asked and not all(t.isdigit() for t in x) for x in cells) and len(asked & set(tokens(" ".join([head, s.title, *cols])))) >= 2:
+            return True
+    return False
 
 
 def pick(query, slices, keep=KEEP, extra=(), title="", facets=()):
@@ -329,8 +384,10 @@ def pick(query, slices, keep=KEEP, extra=(), title="", facets=()):
             q = rank.focus(query)
             ranked, _ = rank.score_slices(q, whole)
             return [(ranked[0][0], ranked[0][1], ids, find(slices, ids)[1])], ranked, q
-    dull = set(tokens(title))
+    dull = q.dull = set(tokens(title))
     shown = [s for s in slices if not s.id.startswith(("hidden-", "links"))]
+    if not _BACK.search(query):                         # lists of sources and links hold many words of the question but no answer
+        shown = [s for s in shown if not _BACK.fullmatch(re.sub(r" \(part \d+ of \d+\)$", "", s.title).split(" > ")[-1].strip())] or shown
     ranked, w = rank.score_slices(q, shown or slices, dull)
     if any(t not in dull for t in q.terms):
         q.pairs = {p for p in q.pairs if not (p[0] in dull and p[1] in dull)}
@@ -346,20 +403,30 @@ def pick(query, slices, keep=KEEP, extra=(), title="", facets=()):
             name = set(tokens(re.sub(r" \(part \d+ of \d+\)$", "", s.title).split(" > ")[-1]))
             v += 0.35 * bool(name and name <= set(tokens(query)))       # the section on the very product, not a sibling of it
         if s.id == "top":                               # what the page is, and when it was published
-            v += 0.35 * q.wants_date - 0.1
+            v += 0.35 * (q.wants_date and bool(_YEAR.search(s.content))) - 0.1
         cands += [(x, s, i, c) for x, i, c in (_table if s.kind == "table" else _text)(q, s, w, v)]
+    states = _states(q)
+    if states:
+        cands = [(x + 0.35 * bool(states.search(c or (find([s], i) or (s, ""))[1])), s, i, c) for x, s, i, c in cands]
     cands.sort(key=lambda x: -x[0])
+    if re.search(r"\b(?:table|row|standings|ranking)s?\b", query, re.I):
+        keep = 1                                        # one row of one table is asked for
     out, seen, room = [], [], 1500
     tot, told = sum(w.values()) or 1, set()
+    table = lambda p: p[1].kind == "table"
     pool = [(x, s, i, c or (find([s], i) or (s, ""))[1]) for x, s, i, c in cands[:24]]
     pool = [(x, s, i, c, set(tokens(c + " " + s.title))) for x, s, i, c in pool if c]
-    while pool and len(out) < keep + 2 * (bool(out) and out[0][1].title.startswith("Majority opinion")):
+    all_ = list(pool)
+    while pool and not (out and _row_found(q, out[0])) and len(out) < keep + 2 * (bool(out) and out[0][1].title.startswith("Majority opinion")):
         gain = lambda p: p[0] + 0.5 * bool(out) * sum(w.get(t, 0) for t in p[4] - told if t in q.terms) / tot      # what the others left unsaid
         best = max(pool, key=gain)
         pool.remove(best)
         x, s, i, c, bag = best
+        fresh = sum(w.get(t, 0) for t in bag - told if t in q.terms) / tot
         if out and gain(best) < 0.6 * out[0][0]:
             break
+        if out and fresh < 0.12 and (table(out[0]) or x < 0.85 * out[0][0]):
+            continue                                    # says nothing new about the question
         if s.kind == "table" and any(o[1].kind == "table" and _labels(c) & _labels(o[3]) for o in out):
             continue                                    # a second table on the same rows only adds conflicting figures
         if len(bag) < 2 or any(len(bag & b) > 0.8 * min(len(bag), len(b)) for b in seen) or out and len(c) > room:
@@ -368,6 +435,10 @@ def pick(query, slices, keep=KEEP, extra=(), title="", facets=()):
         told |= bag
         room -= len(c)
         out.append((x, s, i, c))
+    if states and out and not any(states.search(o[3]) for o in out):
+        hit = next((p for p in all_ if states.search(p[3]) and p[0] > 0.3 * out[0][0]), None)
+        if hit:                                         # the page does state it: that comes first
+            out = [hit[:4]] + out[:1]
     if not out and ranked:
         s = ranked[0][1]
         us = units(s.content)

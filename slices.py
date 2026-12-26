@@ -23,6 +23,11 @@ def _md(row):
     return "| " + " | ".join(c.replace("|", "\\|").replace("\n", " ") for c in row) + " |"
 
 
+# "From", "$25", "/ month" on three lines is one price
+_PAIR = re.compile(r"^- ([^\n:]{2,40}):\n- (?!.{0,40}:$)", re.M)               # a term and its value, listed one under the other
+_SPLIT_PRICE = re.compile(r"((?:^|(?<=\n))(?:from|starting at|only)(?=\n+[$€£]\s?\d)|(?:^|(?<=\n))(?:from |starting at |only )?[$€£]\s?\d[\d,.]*(?=\n+(?:/|per\b)))\n+", re.I)
+
+
 def _split_text(t, limit):
     """Cut an over-long paragraph at sentence ends without changing any character inside a sentence."""
     out, start = [], 0
@@ -103,14 +108,15 @@ def build(parsed):
                 f"> {b.text}" if b.quote and b.type != "li" else b.text
             for t in (_split_text(text, MAX_CHARS) if len(text) > MAX_CHARS else [text]):
                 if parts and size + len(t) > MAX_CHARS:
-                    chunks.append(parts)
-                    parts, size = [], 0
+                    label = parts.pop() if len(parts) > 1 and len(parts[-1]) < 80 and parts[-1].rstrip()[-1:] == ":" else ""
+                    chunks.append(parts)                # a label goes with what it introduces
+                    parts, size = [label] * bool(label), len(label)
                 parts.append(t)
                 size += len(t) + 1
         chunks.append(parts)
         title = here(first)
         for i, c in enumerate(chunks):
-            add("section", title + (f" (part {i + 1} of {len(chunks)})" if len(chunks) > 1 else ""), "\n".join(c), first)
+            add("section", title + (f" (part {i + 1} of {len(chunks)})" if len(chunks) > 1 else ""), _SPLIT_PRICE.sub(r"\1 ", _SPLIT_PRICE.sub(r"\1 ", _PAIR.sub(r"- \1: ", "\n".join(c)))), first)
         sec.clear()
 
     for b in parsed.blocks:
