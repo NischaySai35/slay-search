@@ -16,6 +16,8 @@ import urllib.request
 import zlib
 from collections import OrderedDict
 
+import env  # noqa: F401  (reads .env before the settings below)
+
 UA = os.environ.get("AGENT_SEARCH_UA", "Mozilla/5.0 (compatible; agent-search/1.0)")
 CACHE_DIR = os.environ.get("AGENT_SEARCH_CACHE", os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache"))
 ALLOW_LOCAL = os.environ.get("AGENT_SEARCH_ALLOW_LOCAL") == "1"

@@ -5,10 +5,15 @@
 - **Practice tasks.** The benchmark page lists 55 prompts, most of them open-web lookups; the brief expected 8 on test sites.
   That is why the engine has public-record sources as well as site search.
 - **Dependencies.** `python3 -m venv` fails on this machine (no ensurepip), so everything is standard library, PDF reader included.
-- **Web search without a key.** DuckDuckGo's HTML page answered about 40 requests, then served a bot challenge. The engine
-  spaces its requests, and on a challenge stops asking for ten minutes. Until then only Wikipedia, docs indexes and public
-  records answer: "what is a mobile kitchen" for a festival planner then returns Wikipedia's field kitchen page, the same as
-  for a cooking-course official. With web search working, the relief role got relief-specific pages. Mojeek shows a captcha; Marginalia timed out.
+- **Web search without a key.** One request to each engine from this machine (26 Dec 2026): Mojeek, Brave, Ecosia and Startpage
+  answered with a bot check, so they are not used. Bing answered normally but with YouTube help pages for a catering query, which
+  is worse than an error; hence the rule that a result must share words with the query. DuckDuckGo works until it is asked too
+  often. Exa's docs open their hosted MCP endpoint to keyless use at a free rate limit. Marginalia's docs offer a shared `public`
+  key, which was over its limit each time we tried. Mwmbl has an open API and a small index.
+- **Load on search engines.** Sending all 55 practice prompts through three servers at once made DuckDuckGo, Exa and Wikipedia
+  all ask us to slow down, and a few searches came back empty. Requests are now spaced per engine, Wikipedia gets a second try,
+  an empty search is repeated with fewer words, and answers from backup engines are reused for five minutes only.
+- **What questions say to avoid.** "..., not a release note" used to add "release note" to the wanted words. Such parts are now left out.
 - **`llms.txt`.** Cloudflare, AWS and others publish page indexes for agents. Matching a query and role against titles there
   found the pricing, limits and security pages directly, better than web search, which favours pricing blogs.
 - **False alarms.** The first injection detector passed every fixture and still flagged RFC 9110 ("securing user agent

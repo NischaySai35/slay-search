@@ -47,8 +47,17 @@ label exact sentence supported contradicted filing brief claim cites overall lis
 rather instead only both either find found name names named year years number numbers respectively calendar difference""".split())
 
 
+_UNWANTED = re.compile(r",\s*(?:and\s+)?(?:not|rather than|instead of|excluding)\b[^,.;?!]*|(?:^|(?<=[.?!]))\s*do not use\b[^.?!]*", re.I)
+
+
+def wanted_part(query):
+    """The question without what it says to avoid: "..., not a release note"."""
+    return _UNWANTED.sub(" ", query)
+
+
 def condense(query, limit=9):
     """Search words for a long question: names and numbers first, then the other content words, in reading order."""
+    query = wanted_part(query)
     words = re.findall(r"[^\W_][\w.'’&-]*", query)
     if len(words) <= 11:
         return query

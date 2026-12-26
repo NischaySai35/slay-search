@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -363,6 +364,58 @@ def slow_site_search_stays_in_time():
     t = time.time()
     assert find("anything at all", "slow?q=") == []
     assert time.time() - t < 15
+
+
+@test
+def web_search_survives_engines_failing():
+    """No network: the engines are stand-ins that refuse, break, mislead or answer."""
+    code = """
+import json, os, sys, time
+sys.path.insert(0, sys.argv[1])
+import search, web
+calls = []
+page = lambda n, q: [search.cand(f"https://{n}.example/{i}", f"{q} result {i}", "", via="web") for i in range(6)]
+def make(name, act):
+    def fn(q, t):
+        calls.append(name)
+        if act == "refuse": raise web.Refused(600)
+        if act == "break": raise OSError("down")
+        if act == "decoy": return [search.cand("https://decoy.example/", "Watch videos online", "", via="web")]
+        return page(name, q)
+    fn.__name__ = name
+    return web.Engine(fn, 0.0)
+def setup(a, b, c, d, last):
+    calls.clear(); web._resting = {}
+    web.MAIN, web.BACKUP, web.LAST = [make("a", a), make("b", b)], [make("c", c), make("d", d)], make("last", last)
+hosts = lambda r: {x["url"].split("/")[2] for x in r}
+setup("ok", "ok", "ok", "ok", "ok")
+got = [hosts(web.web(f"mobile kitchen {w}")) for w in ("alpha", "beta", "gamma", "delta")]
+assert calls.count("a") == 2 and calls.count("b") == 2, calls                      # they take turns
+web.web("mobile kitchen alpha"); assert len(calls) == 4                              # saved answer, no request
+setup("refuse", "decoy", "break", "ok", "ok")
+assert hosts(web.web("mobile kitchen one")) == {"d.example"}
+web.web("mobile kitchen two"); assert calls.count("a") == 1 and calls.count("c") == 1, calls   # refused: left alone
+web._resting = None; assert web._rest()["a"] > time.time() + 500                      # a restart remembers
+setup("refuse", "refuse", "refuse", "refuse", "ok")
+assert hosts(web.web("mobile kitchen three")) == {"last.example"}
+p = web._path("mobile kitchen one"); d = json.load(open(p)); d["at"] -= 3 * 86400; json.dump(d, open(p, "w"))
+setup("break", "break", "break", "break", "break")
+assert hosts(web.web("mobile kitchen one")) == {"d.example"}                          # old answer beats none
+assert web.web("mobile kitchen never asked") == []
+env_file = os.path.join(os.environ["AGENT_SEARCH_CACHE"], "env")
+open(env_file, "w").write("# note\\nTAVILY_API_KEY='k-1'\\nPATH=/nowhere\\n")
+import env; path = os.environ["PATH"]; env.load(env_file)
+assert os.environ["TAVILY_API_KEY"] == "k-1" and os.environ["PATH"] == path
+web._paid = make("tavily", "ok"); calls.clear()
+assert hosts(web.web("mobile kitchen paid")) == {"tavily.example"} and calls == ["tavily"]
+web._paid = make("tavily", "refuse"); setup("ok", "ok", "ok", "ok", "ok")
+assert hosts(web.web("mobile kitchen quota")) & {"a.example", "b.example"}
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        clean = {k: v for k, v in os.environ.items() if k != "TAVILY_API_KEY"}
+        r = subprocess.run([sys.executable, "-c", code, os.path.dirname(HERE)], capture_output=True, text=True, timeout=30,
+                           env={**clean, "AGENT_SEARCH_CACHE": tmp})
+    assert r.returncode == 0, r.stderr[-600:]
 
 
 def free_port():

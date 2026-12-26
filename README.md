@@ -11,15 +11,23 @@ bash run-benchmark.sh              # local smoke check
 python3 tests/run_tests.py         # fixture sites plus the engine, about 15 s
 ```
 
-Optional environment variables:
+Optional settings, from the environment or a git-ignored `.env` file (`NAME=value` lines):
 
 | Name | Effect |
 | --- | --- |
-| `TAVILY_API_KEY` | Use Tavily for open-web search. Strongly recommended: the key-free fallback, DuckDuckGo's HTML page, soon asks bots to stop, and the engine then does stop for ten minutes. |
+| `TAVILY_API_KEY` | Use Tavily for open-web search. Without it, or when it fails, the keyless engines below take over. |
 | `SEC_CONTACT` | Contact string sent to sec.gov only, which asks automated clients to declare one. |
 | `AGENT_SEARCH_CACHE` | Page cache folder (default `.cache/`, kept 6 hours). Pages from benchmark test sites and pages opened with an account are never written to disk. |
 
 The exact request and reply shapes are in [CONTRACT.md](CONTRACT.md).
+
+### Open-web search without a key
+
+DuckDuckGo and Exa's keyless endpoint take turns. If they give too little, Marginalia, Mwmbl and then the sources cited by the
+best Wikipedia articles fill in. Wikipedia itself is always searched too. Each engine gets one request at a time, spaced out. One
+that refuses, or shows a bot challenge, is left alone for up to 15 minutes, also after a restart; challenges are never worked
+around. Results that share no words with the query are dropped, because some engines hand bots unrelated pages. Answers are kept
+on disk for a day, and an older one is used only if every engine is down.
 
 ## How a query flows
 
@@ -48,4 +56,4 @@ The exact request and reply shapes are in [CONTRACT.md](CONTRACT.md).
 `server.py` HTTP, limits, errors · `engine.py` the three calls and ranking · `fetch.py` network, cache, accounts ·
 `parse.py` HTML and CSS visibility · `pdf.py` PDF text · `slices.py` slicing · `signals.py` injections and walls ·
 `dates.py` dates and timelines · `trust.py` authority, spam, copies · `roles.py` roles · `rank.py` scoring ·
-`search.py`, `sources.py`, `sec.py` candidate sources · `work.py` parser processes · `textutil.py` text helpers.
+`web.py` open-web engines · `search.py`, `sources.py`, `sec.py` other candidate sources · `env.py` settings · `work.py` parser processes · `textutil.py` text helpers.

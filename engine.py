@@ -19,6 +19,7 @@ import signals
 import slices as slicer
 import sources
 import trust
+import web
 import work
 from roles import Role
 from textutil import clip, condense, tokens
@@ -352,7 +353,7 @@ def _load_all(cands, account, timeout, full, soft=None):
     fs = {PAGES.submit(load, c["url"], account, timeout, full): c for c in todo}
     done, left = cf.wait(fs, timeout=soft or timeout)
     end = time.monotonic() + timeout - (soft or timeout)
-    while left and time.monotonic() < end and (len(done) < 0.7 * len(fs) or any(fs[f]["via"] in ("primary", "docs") and fs[f]["pos"] < 2 for f in left)):
+    while left and time.monotonic() < end and (len(done) < 0.7 * len(fs) or any(fs[f] in todo[:2] or fs[f]["via"] in ("primary", "docs") and fs[f]["pos"] < 2 for f in left)):
         more, left = cf.wait(left, timeout=max(0.01, min(0.4, end - time.monotonic())), return_when=cf.FIRST_COMPLETED)
         done |= more
     for f in done:
@@ -416,13 +417,15 @@ def find(query, role=None, freshness=None, source=None, account=None):
         _siblings(cands)
     else:
         asks = [query] + [f"{query} {a}" for a in who.asks[:3]]
-        web = asks if os.environ.get("TAVILY_API_KEY") else asks[:2]       # the key-free fallback gets few requests
+        texts = asks if os.environ.get("TAVILY_API_KEY") else asks[:2]     # the keyless engines get few requests
         asks = [condense(a, 14) for a in asks]
-        jobs = [(sources.primary, query), (sources.docs, query, who)] + [(search.web, a) for a in web] + [(search.wikipedia, a) for a in asks[:2]]
+        jobs = [(sources.primary, query), (sources.docs, query, who)] + [(web.web, a) for a in texts] + [(search.wikipedia, a) for a in asks[:2]]
         groups = search.gather(jobs, 7, enough=12, soft=3.5, pool=search.OUTER)
         if " v. " in query and not groups[0]:           # a case named without its citation
             cites = sources.case_urls(" ".join(c["title"] + " " + c["snippet"] for g in groups[1:] for c in g[:6]))
             groups[0] = [search.cand(u, "Court opinion (Caselaw Access Project)", via="primary") for u in cites[:2]]
+        if not any(groups):                             # every source was throttled or found nothing: ask again, more simply
+            groups = search.gather([(web.web, condense(query, 5), 4), (search.wikipedia, condense(query, 4))], 5, pool=search.OUTER)
         cands = _promising(_merge(groups, 45), q, who)
         _load_all(cands[:16], None, max(2.0, min(6.0, 13.5 - (time.monotonic() - t0))), False, soft=2.0)
     cands = [c for c in cands if c.get("dead") != "not_found"]
@@ -438,6 +441,7 @@ def _rank_pages(q, who, cands, max_age, on_site):
     w = rank.idf(bags, q.terms)
     day, today = dates.as_of(q.text), dates.today()
     choosing = re.search(r"\b(?:which|best|should (?:we|i)|recommend|compare|vs|versus|choose|real test|benchmark)\b", q.text, re.I)
+    proposal = any(c["via"] == "guess" for c in cands)
     claim, weak = rank.focus(q.text), 0.3 if len(q.terms) <= 10 else 0.2
     rows = []
     for c in cands:
@@ -446,12 +450,14 @@ def _rank_pages(q, who, cands, max_age, on_site):
         auth, label = trust.authority(q.text, host, on_site)
         title = (d.title if d and d.title != d.url else "") or c["title"] or c["url"]
         head = rank.coverage(q, w, tokens(title + " " + c["title"]))
-        score = 0.12 / (1 + c["pos"]) + 0.05 * min(c["votes"], 3)
+        score = (0.25 if c["via"] == "web" else 0.12) / (1 + c["pos"]) + 0.05 * min(c["votes"], 3)
         t = auth
         if label:
             why.append(label)
         if c["via"] == "primary":
             score += 0.45
+        elif proposal:                                  # the question asks for a proposal: prefer those over project pages
+            score += (0.35 + 0.3 / (1 + c["pos"])) * (host == "peps.python.org")
         elif c["via"] == "docs" and auth >= 0.9:
             score += 0.55 / (1 + 0.35 * c["pos"])       # the vendor's own index picked it for this query
         elif c["via"] == "wikipedia" and head < 0.45:
@@ -465,7 +471,7 @@ def _rank_pages(q, who, cands, max_age, on_site):
             sent, sc = rank.best_sentence(q, w, c["snippet"])
             rel = 0.5 * rank.coverage(q, w, tokens(c["snippet"])) + 0.25 * head
             t = min(t, 0.6) - 0.1
-            score -= 0.2
+            score -= 0.5
             why.append("Not opened, judged from its search snippet" if c.get("dead") != "blocked" else "Site refused or timed out, judged from its search snippet")
             fit = who.fit(title, c["url"], tokens(c["snippet"]))
         else:
@@ -479,12 +485,12 @@ def _rank_pages(q, who, cands, max_age, on_site):
                 top = []
             sent2, sc = max(((s, rank.best_sentence(claim, w, s)[1]) for _, _, s in top[:4] if s), key=lambda x: x[1], default=("", 0))
             sent = sent2 or sent
-            rel = 0.75 * min(1.2, best) + 0.25 * head
+            rel = 0.75 * min(1.2, best) + 0.25 * head + 0.2 * rank.coverage(q, w, ev["toks"])
             if ev["first"] >= 0.3 and auth < 0.9:
                 why.append("Reports its own measurements")
                 score += (0.45 if choosing else 0.1) * ev["first"]
                 t += 0.2 * ev["first"]
-            if ev["spam"] >= 0.3 and (auth < 0.9 or on_site):
+            if ev["spam"] >= 0.3 and (auth < 0.7 or on_site):
                 why.append("Affiliate or listicle page" if ev["aff"] else "Listicle without its own tests" if ev["list"] else "Sponsored content")
                 score -= 0.5 * ev["spam"]
                 t -= 0.4 * ev["spam"]

@@ -191,7 +191,7 @@ def rfcs(query):
 
 
 def peps(query):
-    nums = re.findall(r"\bPEP[\s-]?(\d{1,4})\b", query, re.I)
+    nums, via = re.findall(r"\bPEP[\s-]?(\d{1,4})\b", query, re.I), "primary"
     if not nums and not (re.search(r"\bpython\b", query, re.I) and re.search(r"\b(?:peps?|proposals?)\b", query, re.I)):
         return []
     data = json.loads(fetch.get("https://peps.python.org/api/peps.json", timeout=5).text)
@@ -204,9 +204,9 @@ def peps(query):
         done = re.search(r"\baccepted\b|\bfinal\b", query, re.I)
         scored = sorted(((len(q & s) - 1.5 * bool(done and data[n]["status"] not in ("Accepted", "Final", "Active")), sum(w[t] for t in q & s), n)
                          for n, s in titles.items()), reverse=True)
-        nums = [n for k, v, n in scored[:8] if v > 0 and k >= 1]
+        nums, via = [n for k, v, n in scored[:5] if v > 0 and k >= 2], "guess"       # by title only: to be judged like any other page
     return [cand(f"https://peps.python.org/pep-{int(n):04d}/", f"PEP {n} – {data[str(int(n))]['title']}",
-                 f"Status: {data[str(int(n))]['status']}", via="primary") for n in nums if str(int(n)) in data]
+                 f"Status: {data[str(int(n))]['status']}", via=via) for n in nums if str(int(n)) in data]
 
 
 # Published page indexes of common projects, so official pages can be found without a search engine.

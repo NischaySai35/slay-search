@@ -2,7 +2,7 @@
 import math
 import re
 
-from textutil import query_terms, sentences, tokens
+from textutil import query_terms, sentences, tokens, wanted_part
 
 
 _FILING = re.compile(r"for fiscal year (\d{4}) \(FY")
@@ -11,7 +11,8 @@ _FILING = re.compile(r"for fiscal year (\d{4}) \(FY")
 class Query:
     def __init__(self, text, extra=()):
         self.text = text or ""
-        self.terms = query_terms(self.text)[:40]
+        wanted = wanted_part(self.text)          # "..., not a release note" names what to avoid
+        self.terms = (query_terms(wanted) or query_terms(self.text))[:40]
         self.extra = [t for t in extra if t not in self.terms]
         seq = [t for t in tokens(self.text)]
         self.pairs = {(a, b) for a, b in zip(seq, seq[1:]) if a in self.terms and b in self.terms}
