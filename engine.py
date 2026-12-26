@@ -1,7 +1,6 @@
 """The three calls: find, inspect, open."""
 import concurrent.futures as cf
 import json
-import os
 import re
 import threading
 import time
@@ -336,6 +335,14 @@ def _merge(groups, limit):
     return out
 
 
+def _named(q, c):
+    """How much of the question an encyclopedia article's title names, 0 to 1, when every word of the title is in the question."""
+    if not re.search(r"\bwikipedia\.org/wiki/", c["url"]):
+        return 0.0
+    title = set(tokens(re.sub(r"\s+[-–—]\s+Wikipedia.*$", "", urllib.parse.unquote(c["url"].split("/wiki/", 1)[1]).replace("_", " "))))
+    return min(1.0, len(title) / 6) if len(title) >= 2 and title <= set(tokens(q.text)) else 0.0
+
+
 def _promising(cands, q, who):
     """Order by what titles, snippets and hosts already show, so the pages worth opening are opened."""
     w = rank.idf([set(tokens(c["title"] + " " + c["snippet"])) for c in cands], q.terms)
@@ -343,7 +350,7 @@ def _promising(cands, q, who):
         t = tokens(c["title"] + " " + c["snippet"])
         auth, _ = trust.authority(q.text, fetch.host_of(c["url"]), False)
         base = {"primary": 2.0, "docs": 0.15}.get(c["via"], 0.0)
-        return base + 0.5 * rank.coverage(q, w, t) + 0.4 * auth + 0.5 * who.fit(c["title"], c["url"], t) + 0.3 / (1 + c["pos"]) + 0.1 * c["votes"]
+        return base + 0.5 * rank.coverage(q, w, t) + 0.4 * auth + 0.5 * who.fit(c["title"], c["url"], t) + 0.3 / (1 + c["pos"]) + 0.1 * c["votes"] + 0.6 * _named(q, c)
     return sorted(cands, key=score, reverse=True)[:30]
 
 
@@ -416,10 +423,8 @@ def find(query, role=None, freshness=None, source=None, account=None):
         cands += [c for c in more if c.get("doc")]
         _siblings(cands)
     else:
-        asks = [query] + [f"{query} {a}" for a in who.asks[:3]]
-        texts = asks if os.environ.get("TAVILY_API_KEY") else asks[:2]     # the keyless engines get few requests
-        asks = [condense(a, 14) for a in asks]
-        jobs = [(sources.primary, query), (sources.docs, query, who)] + [(web.web, a) for a in texts] + [(search.wikipedia, a) for a in asks[:2]]
+        texts = [query] + [f"{query} {a}" for a in who.asks[:1]]       # searches cost credits, or a keyless engine's patience
+        jobs = [(sources.primary, query), (sources.docs, query, who)] + [(web.web, a) for a in texts] + [(search.wikipedia, a) for a in texts]
         groups = search.gather(jobs, 7, enough=12, soft=3.5, pool=search.OUTER)
         if " v. " in query and not groups[0]:           # a case named without its citation
             cites = sources.case_urls(" ".join(c["title"] + " " + c["snippet"] for g in groups[1:] for c in g[:6]))
@@ -450,7 +455,7 @@ def _rank_pages(q, who, cands, max_age, on_site):
         auth, label = trust.authority(q.text, host, on_site)
         title = (d.title if d and d.title != d.url else "") or c["title"] or c["url"]
         head = rank.coverage(q, w, tokens(title + " " + c["title"]))
-        score = (0.25 if c["via"] == "web" else 0.12) / (1 + c["pos"]) + 0.05 * min(c["votes"], 3)
+        score = (0.25 if c["via"] == "web" and auth >= 0.7 else 0.12) / (1 + c["pos"]) + 0.05 * min(c["votes"], 3)
         t = auth
         if label:
             why.append(label)
@@ -462,6 +467,7 @@ def _rank_pages(q, who, cands, max_age, on_site):
             score += 0.55 / (1 + 0.35 * c["pos"])       # the vendor's own index picked it for this query
         elif c["via"] == "wikipedia" and head < 0.45:
             score -= 0.3                                # full-text search there matches passing mentions
+        score += 0.6 * _named(q, c)
         nums = set(re.findall(r"(?<![\d.])\d{1,2}(?:\.\d+)?(?![\d.])", q.text))
         if nums & set(re.split(r"[/_-]", urllib.parse.urlsplit(c["url"]).path)):
             score += 0.15                               # /docs/18/ for "PostgreSQL 18"

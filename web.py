@@ -1,6 +1,6 @@
 """Open-web search that keeps working without a key.
 
-Tavily answers when TAVILY_API_KEY is set. Otherwise the engines below take turns: each gets one request at a time, spaced
+Tavily answers first when there is a key or a signed-in tvly command. Otherwise the engines below take turns: each gets one request at a time, spaced
 out; one that refuses or shows a bot challenge is left alone for a while, not worked around. Answers are kept on disk, and
 if every engine is down, the sources cited by the best Wikipedia articles and older saved answers still give candidates."""
 import hashlib
@@ -8,6 +8,8 @@ import html
 import json
 import os
 import re
+import shutil
+import subprocess
 import threading
 import time
 import urllib.error
@@ -46,9 +48,39 @@ def _call(url, timeout, headers=None, body=None):
 
 # ---- engines: (query, timeout) -> candidates
 
+def _tavily_login():
+    """(key, tvly command): a key from the environment, .env or tvly's own settings, else the tvly command if it is signed in.
+    Neither may be logged or appear in an error."""
+    key, conf = os.environ.get("TAVILY_API_KEY"), {}
+    if not key:
+        try:
+            with open(os.path.expanduser("~/.tavily/config.json"), encoding="utf-8") as f:
+                conf = json.load(f)
+            key = next((conf[k] for k in ("api_key", "apiKey", "TAVILY_API_KEY") if isinstance(conf.get(k), str) and conf[k]), None)
+        except (OSError, ValueError, AttributeError, TypeError):
+            conf = {}
+    return key, None if key or not conf else shutil.which("tvly")
+
+
+def _tvly(command, query, timeout):
+    """Ask through the tvly command, which renews its own sign-in. The query goes in as input, so it is never read as an option."""
+    try:
+        p = subprocess.run([command, "search", "--json", "--max-results", "10", "-"], input=query, capture_output=True,
+                           text=True, timeout=timeout, cwd=os.path.expanduser("~"))
+    except subprocess.TimeoutExpired:
+        raise TimeoutError("tvly") from None
+    if p.returncode:
+        slow = re.search(r"too many|rate.?limit|\b429\b", p.stdout + p.stderr, re.I)
+        used_up = re.search(r"quota|credits?\b|usage limit|plan.{0,20}limit|\b43[23]\b|unauthori|\b401\b|log ?in\b", p.stdout + p.stderr, re.I)
+        raise Refused(60 if slow else 600) if slow or used_up else OSError("tvly")
+    return p.stdout
+
+
 def tavily(query, timeout):
-    d = json.loads(_call("https://api.tavily.com/search", timeout, {"Authorization": f"Bearer {os.environ['TAVILY_API_KEY']}"},
-                         {"query": clip(query, 380), "max_results": 10}))
+    key, command = _tavily_login()
+    query = clip(query, 380)
+    d = json.loads(_tvly(command, query, timeout) if command else
+                   _call("https://api.tavily.com/search", timeout, {"Authorization": f"Bearer {key}"}, {"query": query, "max_results": 10}))
     return [search.cand(x["url"], x.get("title"), x.get("content"), via="web") for x in d.get("results", []) if x.get("url")]
 
 
@@ -120,9 +152,9 @@ def cited(query, timeout):
 
 
 class Engine:
-    def __init__(self, fn, gap, timeout=4.0):
+    def __init__(self, fn, gap, timeout=4.0, at_once=1):
         self.fn, self.gap, self.timeout = fn, gap, timeout
-        self.name, self.lock, self.next = fn.__name__, threading.Lock(), 0.0
+        self.name, self.lock, self.next = fn.__name__, threading.BoundedSemaphore(at_once), 0.0
 
     def ask(self, query, left):
         """Candidates about the query, or [] when the engine is resting, busy, down or off topic."""
@@ -148,7 +180,7 @@ class Engine:
 MAIN = [Engine(ddg, 2.0), Engine(exa, 1.0)]                  # take turns
 BACKUP = [Engine(marginalia, 2.0, 3), Engine(mwmbl, 1.0, 3)]
 LAST = Engine(cited, 0.0, 4)
-_paid, _turn, _lock, _resting = Engine(tavily, 0.0, 6), [0], threading.Lock(), None
+_paid, _turn, _lock, _resting = Engine(tavily, 0.0, 4.5, at_once=6), [0], threading.Lock(), None
 _stamp = 0
 
 
@@ -207,7 +239,7 @@ def _saved(query, age):
 
 
 def _path(query):
-    kind = "tavily" if os.environ.get("TAVILY_API_KEY") else "free"
+    kind = "tavily" if any(_tavily_login()) else "free"
     return os.path.join(_dir(), hashlib.sha256(f"{kind}\n{' '.join(query.split()).lower()}".encode()).hexdigest()[:32] + ".json")
 
 
@@ -216,20 +248,21 @@ def web(query, budget=6.5):
     if got:
         return got
     end = time.monotonic() + budget
-    if os.environ.get("TAVILY_API_KEY"):
+    paid = any(_tavily_login())
+    if paid:
         got = _paid.ask(query, budget)
     weak = not got
-    if not got:
+    if len(got) < ENOUGH:
         with _lock:
             _turn[0] += 1
             n = _turn[0] % len(MAIN)
-        seen = set()
+        seen = {c["url"] for c in got}
         for e in MAIN[n:] + MAIN[:n] + BACKUP + [LAST]:
             left = end - time.monotonic()
             if len(got) >= ENOUGH or left < 0.4:
                 break
             new = e.ask(query, left)
-            weak = weak and not (new and e in MAIN)
+            weak = weak and (paid or not (new and e in MAIN))      # ask Tavily again soon if it was down
             for c in new:
                 if c["url"] not in seen:
                     seen.add(c["url"])

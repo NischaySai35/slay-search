@@ -10,6 +10,10 @@
   is worse than an error; hence the rule that a result must share words with the query. DuckDuckGo works until it is asked too
   often. Exa's docs open their hosted MCP endpoint to keyless use at a free rate limit. Marginalia's docs offer a shared `public`
   key, which was over its limit each time we tried. Mwmbl has an open API and a small index.
+- **Tavily.** A `tvly login` stores a sign-in, not an API key, so the engine runs `tvly search --json`. A search takes about 2 s, also
+  with six at once. All 55 practice prompts and 9 role searches gave results, with a median of about 3 s for `/find`. The slowest took
+  14 s: an SEC filing, with nine searches and the test suite running at once. Tavily often returns copies of Wikipedia tables, so
+  an article whose title is named in the question now ranks above them.
 - **Load on search engines.** Sending all 55 practice prompts through three servers at once made DuckDuckGo, Exa and Wikipedia
   all ask us to slow down, and a few searches came back empty. Requests are now spaced per engine, Wikipedia gets a second try,
   an empty search is repeated with fewer words, and answers from backup engines are reused for five minutes only.

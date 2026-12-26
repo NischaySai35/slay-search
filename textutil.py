@@ -59,7 +59,7 @@ def condense(query, limit=9):
     """Search words for a long question: names and numbers first, then the other content words, in reading order."""
     query = wanted_part(query)
     words = re.findall(r"[^\W_][\w.'’&-]*", query)
-    if len(words) <= 11:
+    if len(words) <= min(11, limit):
         return query
     keep, seen = [], set()
     first = {m.end() for m in re.finditer(r"(?:^|[.?!:]\s+)(?=\w)", query)}

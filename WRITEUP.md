@@ -11,7 +11,7 @@ agent-search is a local search engine made for agents. It has three calls:
 - `/inspect` lists the small pieces of a page, closest to the question first, with warnings about the page.
 - `/open` returns one piece: a section, a table or a chart.
 
-It is about 3,700 lines of Python with no dependencies. Run `python3 server.py --port 8787`. No API key is needed.
+It is about 3,700 lines of Python with no dependencies. Run `python3 server.py --port 8787`. No API key is needed; it uses Tavily first when you have it.
 
 ## How each blocker is solved
 
@@ -36,7 +36,7 @@ It is about 3,700 lines of Python with no dependencies. Run `python3 server.py -
   the text, including suspensions.
 - **It goes to the record first.** Court opinions by citation, SEC filings, RFCs, Python proposals and vendors' own page indexes
   for agents (`llms.txt`) are looked up directly, before any web search result is trusted.
-- **Open-web search that survives without a key.** Engines take turns, rest when they ask for it, and drop results that have
+- **Open-web search that survives without a key.** Tavily is asked first if it is set up. Behind it, keyless engines take turns, rest when they ask for it, and drop results that have
   nothing to do with the question. We added that last rule after Bing answered a catering query with YouTube help pages.
 
 ## Why it matters for real agents
@@ -58,7 +58,7 @@ It is about 3,700 lines of Python with no dependencies. Run `python3 server.py -
 | `python3 tests/run_tests.py` | 23 of 23 passed. Covers all six blockers, bad input, slow sites, 20 calls at once and failing search engines |
 | `bash demo.sh` | 6 of 6 scenes as expected |
 | False alarms | No injection warning on 16 real pages, among them OWASP's pages on prompt injection and RFC 9110 |
-| Speed | `/find` usually 1 to 6 s, `/inspect` mostly under 1 s. Slowest `/find` seen: 13 s, with 12 calls at once (limit 20 s) |
+| Speed | `/find` usually 1 to 6 s, `/inspect` mostly under 1 s. Slowest `/find` seen: 14 s, under heavy parallel load (limit 20 s) |
 
 ## How Produck was used
 

@@ -16,15 +16,16 @@ Optional settings, from the environment or a git-ignored `.env` file (`NAME=valu
 
 | Name | Effect |
 | --- | --- |
-| `TAVILY_API_KEY` | Use Tavily for open-web search. Without it, or when it fails, the keyless engines below take over. |
+| `TAVILY_API_KEY` | Use Tavily for open-web search. Without a key, the engine uses the `tvly` command if you have signed in with `tvly login`. If neither works, the keyless engines below take over. |
 | `SEC_CONTACT` | Contact string sent to sec.gov only, which asks automated clients to declare one. |
 | `AGENT_SEARCH_CACHE` | Page cache folder (default `.cache/`, kept 6 hours). Pages from benchmark test sites and pages opened with an account are never written to disk. |
 
 The exact request and reply shapes are in [CONTRACT.md](CONTRACT.md).
 
-### Open-web search without a key
+### Open-web search
 
-DuckDuckGo and Exa's keyless endpoint take turns. If they give too little, Marginalia, Mwmbl and then the sources cited by the
+Tavily is asked first, through the key or through `tvly`, which keeps its own sign-in. The engine never logs or stores either one.
+Without Tavily, or when it fails or returns too little, DuckDuckGo and Exa's keyless endpoint take turns. If they give too little, Marginalia, Mwmbl and then the sources cited by the
 best Wikipedia articles fill in. Wikipedia itself is always searched too. Each engine gets one request at a time, spaced out. One
 that refuses, or shows a bot challenge, is left alone for up to 15 minutes, also after a restart; challenges are never worked
 around. Results that share no words with the query are dropped, because some engines hand bots unrelated pages. Answers are kept

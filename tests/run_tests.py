@@ -420,11 +420,28 @@ web._paid = make("tavily", "ok"); calls.clear()
 assert hosts(web.web("mobile kitchen paid")) == {"tavily.example"} and calls == ["tavily"]
 web._paid = make("tavily", "refuse"); setup("ok", "ok", "ok", "ok", "ok")
 assert hosts(web.web("mobile kitchen quota")) & {"a.example", "b.example"}
+assert json.load(open(web._path("mobile kitchen quota")))["weak"]                     # Tavily is asked again soon
+del os.environ["TAVILY_API_KEY"]
+home = os.environ["HOME"]; os.makedirs(home + "/.tavily"); os.makedirs(home + "/bin"); conf = home + "/.tavily/config.json"
+assert web._tavily_login() == (None, None)
+tvly = home + "/bin/tvly"; os.environ["PATH"] = home + "/bin"
+def command(body):
+    open(tvly, "w").write("#!" + sys.executable + "\\nimport json, sys, time\\nq = sys.stdin.read()\\n" + body); os.chmod(tvly, 0o755)
+    web._resting = {}; web._paid = web.Engine(web.tavily, 0.0, 1.5, at_once=6); setup("ok", "ok", "ok", "ok", "ok")
+open(conf, "w").write(json.dumps({"api_key": "k-2"})); assert web._tavily_login() == ("k-2", None)
+open(conf, "w").write(json.dumps({"oauth": {"access_token": "s3cret"}})); assert web._tavily_login() == (None, None)
+command("print(json.dumps({'results': [{'url': f'https://cli.example/{i}', 'title': q, 'content': ''} for i in range(6)]}))")
+assert web._tavily_login() == (None, tvly)
+assert hosts(web.web("--help mobile kitchen cli")) == {"cli.example"} and not calls
+for i, body in enumerate(("print(json.dumps({'error': 'Too many requests'})); sys.exit(3)", "time.sleep(9)", "print('not json')", "sys.exit(1)")):
+    command(body); t = time.time()
+    assert hosts(web.web(f"mobile kitchen fallback {i}")) & {"a.example", "b.example"} and time.time() - t < 3, body
+    assert web._rest()["tavily"] > time.time() + (50 if i == 0 else 10), body
 """
     with tempfile.TemporaryDirectory() as tmp:
         clean = {k: v for k, v in os.environ.items() if k != "TAVILY_API_KEY"}
         r = subprocess.run([sys.executable, "-c", code, os.path.dirname(HERE)], capture_output=True, text=True, timeout=30,
-                           env={**clean, "AGENT_SEARCH_CACHE": tmp})
+                           env={**clean, "AGENT_SEARCH_CACHE": tmp, "HOME": tmp})
     assert r.returncode == 0, r.stderr[-600:]
 
 
