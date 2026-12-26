@@ -40,4 +40,4 @@
 
 ## Benchmark observations
 
-None yet: no practice run has been made.
+None yet: no practice run has been made. Hand-in is due 27 December 2026, 10:00 IST.

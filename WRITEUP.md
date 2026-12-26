@@ -1,0 +1,81 @@
+# agent-search: the right piece of the right page
+
+Hack the Flame 2.0, Track 1 (Produck, Search for Agents)
+
+## What it does
+
+AI agents search the web with tools made for people. They get ten links, open whole pages, and believe what they read.
+agent-search is a local search engine made for agents. It has three calls:
+
+- `/find` ranks pages for a question and a reader's role, and says **why** each page is there and how far to trust it.
+- `/inspect` lists the small pieces of a page, closest to the question first, with warnings about the page.
+- `/open` returns one piece: a section, a table or a chart.
+
+It is about 3,700 lines of Python with no dependencies. Run `python3 server.py --port 8787`. No API key is needed.
+
+## How each blocker is solved
+
+`bash demo.sh` shows a before and after for each one, from live engine replies.
+
+| Blocker | What goes wrong | What the engine does |
+| --- | --- | --- |
+| 2. The link does not back the claim | A page repeats the claim's words but rules the other way | Compares each piece with the quoted claim and shows the deciding sentence. In court opinions, the ruling ranks above a dissent that repeats the claim word for word. If no sentence supports the query, it says so. |
+| 3. Pages give orders | Text written for AI agents, often hidden, tells them what to report | Works out from the CSS what a person can see. Removes text that addresses AI agents, hidden or visible, and quotes it in a warning. An attack quoted in a news article stays. |
+| 4. Locked pages look empty | A login page answers "200 OK" and "no replies to show" | Says that the content is locked, not missing, and reads the public copy if the page itself links to one. A supplied account is used only on its own site. |
+| 5. Old pages win | The rule was amended, suspended, or is not in force yet | Builds a timeline of dated changes, works out what holds on the day asked about, and marks the pages that a later one changed. |
+| 6. Spam looks like an answer | Copied affiliate lists fill the results | Spots affiliate links, lists and near-copies, and lowers their trust. Raises pages that report their own measurements. |
+| 9. Same results for everyone | A finance reader and a security reader get the same page | Uses the role for extra searches and for ranking. Roles it does not know work too, through their own words. |
+
+## What is new
+
+- **Warnings are part of the answer.** The engine does not drop a problem silently. It tells the agent what was removed, locked,
+  outdated or not yet in force, with a quote, so the agent can explain its answer.
+- **It judges what a person would see.** Hidden instructions are found by working out visibility (colour on background, off-screen
+  position, zero size, clipping), not only by looking for known phrases.
+- **It answers "as of" a date.** "Newest page wins" is wrong when the newest rule starts next year. The engine reads the dates in
+  the text, including suspensions.
+- **It goes to the record first.** Court opinions by citation, SEC filings, RFCs, Python proposals and vendors' own page indexes
+  for agents (`llms.txt`) are looked up directly, before any web search result is trusted.
+- **Open-web search that survives without a key.** Engines take turns, rest when they ask for it, and drop results that have
+  nothing to do with the question. We added that last rule after Bing answered a catering query with YouTube help pages.
+
+## Why it matters for real agents
+
+- **Less to read.** On 12 real pages, the median page held about 9,900 tokens and the first piece returned about 420. That first
+  piece held the answer on 11 of the 12. (The pages and questions are ours, chosen from sources like those in the practice
+  tasks, so this shows the size of the saving, not a benchmark score.)
+- **Safer actions.** In the demo, a shop page tells the agent that a recalled lot is safe to ship. An agent that ships goods, pays
+  invoices or answers customers must not take orders from a web page.
+- **Fewer confident mistakes.** "Nobody answered", "the limit is 4 weeks" and "the case says so" are the kind of error that looks
+  fine until someone checks.
+- **Easy to adopt.** Three JSON calls on localhost, no account, no packages to install.
+
+## Tests and results
+
+| Check | Result (26 December 2026) |
+| --- | --- |
+| Benchmark script, local check mode (`bash run-benchmark.sh`) | Passed |
+| `python3 tests/run_tests.py` | 23 of 23 passed. Covers all six blockers, bad input, slow sites, 20 calls at once and failing search engines |
+| `bash demo.sh` | 6 of 6 scenes as expected |
+| False alarms | No injection warning on 16 real pages, among them OWASP's pages on prompt injection and RFC 9110 |
+| Speed | `/find` usually 1 to 6 s, `/inspect` mostly under 1 s. Slowest `/find` seen: 13 s, with 12 calls at once (limit 20 s) |
+
+## How Produck was used
+
+- The Produck benchmark contract and its check script were the specification: request shapes, limits, error codes and warnings
+  follow it, and the check ran after every milestone.
+- The Produck plugin was installed in Claude Code during the build. At the start we searched Produck for a workflow to reuse. The
+  search was not available, because this computer was not linked to an account, so no saved workflow was reused.
+- The published practice prompts guided the work. Sending them through the engine by hand led to the direct lookups, the resting
+  search engines and better ranking of tables.
+
+The code was written with Claude Code.
+
+## Known limits
+
+- The injection and spam rules can miss new wording. Text hidden by scripts is not recognised as hidden.
+- Keyless search engines limit use. Under heavy load, open-web answers get thinner.
+- Questions with several steps ("the person the river is named for…") should be split by the agent; `/find` handles one step at a time.
+- Site search, login walls and spam were tested on our own pages, modelled on the task descriptions.
+
+More detail: [README.md](README.md) and [NOTES.md](NOTES.md).
