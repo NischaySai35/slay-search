@@ -61,4 +61,4 @@ on disk for a day, and an older one is used only if every engine is down.
 `server.py` HTTP, limits, errors · `engine.py` the three calls and ranking · `fetch.py` network, cache, accounts ·
 `parse.py` HTML and CSS visibility · `pdf.py` PDF text · `slices.py` slicing · `passages.py` the rows and sentences that answer · `signals.py` injections and walls ·
 `dates.py` dates and timelines · `trust.py` authority, spam, copies · `roles.py` roles · `rank.py` scoring ·
-`web.py` open-web engines · `search.py`, `sources.py`, `sec.py`, `releases.py` other candidate sources · `env.py` settings · `work.py` parser processes · `textutil.py` text helpers.
+`web.py` open-web engines · `search.py`, `sources.py`, `sec.py`, `releases.py`, `nobel.py` other candidate sources · `env.py` settings · `work.py` parser processes · `textutil.py` text helpers.

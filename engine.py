@@ -186,7 +186,7 @@ def _top(p):
     for b in p.blocks[start + 1:]:
         if b.type == "heading" and size:
             break
-        if b.type not in ("para", "li") or b.ugc or b.quote or len(b.text) < 5 or b.boiler and not find_dates(b.text):
+        if b.type not in ("para", "li") or b.ugc or b.quote or len(b.text) < 5 and not re.fullmatch(r"\d+\.\d+", b.text.strip()) or b.boiler and not find_dates(b.text):
             continue
         out.append(clip(b.text, 420))
         size += len(out[-1])
@@ -320,8 +320,8 @@ def inspect(url, query, account=None):
     """The few passages of the page that answer the query, each small enough to open and cite."""
     doc = load(url, account, timeout=READ)
     with _lock:
-        role = _asked.get((_norm(url), query), ())
-    picked, ranked, q = passages.pick(query, doc.slices, extra=role, title=doc.title)
+        role, facets = _asked.get((_norm(url), query), ((), ()))
+    picked, ranked, q = passages.pick(query, doc.slices, extra=role, title=doc.title, facets=facets)
     warns = _warnings(url, doc)
     day = dates.as_of(query)
     if day and doc.timeline and len(doc.slices) < 80:
@@ -347,6 +347,9 @@ def _canon(u):
     m = re.match(r"https?://(?:\w+\.)?(?:m\.)?wikipedia\.org/wiki/([^?#]+)", u)
     if m and re.match(r"https?://(?:en|www|m|en\.m)\.", u):
         return "https://en.wikipedia.org/wiki/" + urllib.parse.quote(urllib.parse.unquote(m[1]).replace(" ", "_"), safe="/:(),'!*")
+    m = re.match(r"https?://en\.wikipedia\.org/api/rest_v1/page/\w+/([^/?#]+)", u)
+    if m:
+        return "https://en.wikipedia.org/wiki/" + m[1]
     m = re.match(r"https?://(?:www\.python\.org/dev/peps|peps\.python\.org)/(?:pep-)?0*(\d{1,4})/?$", u)
     return f"https://peps.python.org/pep-{int(m[1]):04d}/" if m else u
 
@@ -393,7 +396,8 @@ def _promising(cands, q, who):
         t = tokens(c["title"] + " " + c["snippet"])
         auth, _ = trust.authority(q.text, fetch.host_of(c["url"]), False)
         base = {"primary": 2.0, "docs": 0.15}.get(c["via"], 0.0)
-        return base + 0.5 * rank.coverage(q, w, t) + 0.4 * auth + 0.5 * who.fit(c["title"], c["url"], t) + 0.3 / (1 + c["pos"]) + 0.1 * c["votes"] + 0.6 * _named(q, c)
+        return base + 0.5 * rank.coverage(q, w, t) + 0.4 * auth + 0.5 * who.fit(c["title"], c["url"], t) + 0.3 / (1 + c["pos"]) + 0.1 * c["votes"] + 0.6 * _named(q, c) \
+            + 0.1 * min(4, c.get("voted", 0)) * (not _named(q, c))
     return sorted(cands, key=score, reverse=True)[:30]
 
 
@@ -460,7 +464,7 @@ def find(query, role=None, freshness=None, source=None, account=None, partial=No
     partial = {} if partial is None else partial
     who, q = Role(role), rank.Query(query)
     if source:
-        jobs = [(sources.site_search, source, query, account)] + [(sources.site_search, source, f"{query} {a}", account) for a in who.asks[:2]]
+        jobs = [(sources.site_search, source, query, account)] + [(sources.site_search, source, a, account) for a in _role_asks(q, who)]
         cands = _merge(search.gather(jobs, 8.5, pool=search.OUTER), 40)
         partial["results"] = [_brief(c) for c in cands[:RESULTS]]
         _load_all(cands[:24], account, 4.5, True, soft=3)
@@ -487,9 +491,11 @@ def find(query, role=None, freshness=None, source=None, account=None, partial=No
                 groups[0] = [search.cand(u, "Court opinion (Caselaw Access Project)", via="primary") for u in cites[:2]]
             if not any(groups):                             # every source was throttled or found nothing: ask again, more simply
                 groups = search.gather([(web.web, condense(query, 5), 4), (search.wikipedia, condense(query, 4))], left(4), pool=search.OUTER)
-            cands = _promising(_merge(groups, 45), q, who)
+            cands = _merge(groups, 45)
+            _voted(cands)
+            cands = _promising(cands, q, who)
             partial["results"] = [_brief(c) for c in cands[:RESULTS]]
-            _load_all(cands[:11], None, left(5), False, soft=2.0)
+            _load_all(cands[:15 if who.facets else 11], None, left(5), False, soft=2.0)
     cands = [c for c in cands if c.get("dead") != "not_found"]
     if not source:
         _voted(cands)
@@ -500,8 +506,17 @@ def find(query, role=None, freshness=None, source=None, account=None, partial=No
     results = _rank_pages(q, who, cands, freshness, bool(source))[:RESULTS]
     if who.name:
         for r in results:
-            _remember(_asked, (_norm(r["url"]), query), who.wants)
+            _remember(_asked, (_norm(r["url"]), query), (who.wants, () if source else who.facets))
     return {"results": results}
+
+
+def _role_asks(q, who):
+    """Other ways to ask a site the same thing for this reader: the bare topic, the topic in the reader's words, the reader spelled out."""
+    if not who.name:
+        return []
+    topic = re.sub(r"(?i)^(?:what (?:is|are)|how (?:do|does|can|to)|why (?:is|are|do)|tell me about|define|explain)\s+(?:an?\b|the\b|i\b|you\b|we\b)?\s*", "", q.text).strip(" ?.") or q.text
+    many = topic if topic.endswith("s") or len(topic.split()) > 4 else topic + "s"
+    return list(dict.fromkeys([many, f"{q.text.strip(' ?.')} {who.name}", *(f"{topic} {a}" for a in who.asks[:2])]))
 
 
 _NAMING = re.compile(r"\bnamed (?:after|for|in (?:honou?r|memory) of)\b|\bnamesake\b|\b(?:designed|discovered|founded|built|engineered|led) by\b|\bwhose company\b", re.I)
@@ -509,9 +524,12 @@ _NAMING = re.compile(r"\bnamed (?:after|for|in (?:honou?r|memory) of)\b|\bnamesa
 
 def _person(doc):
     """An article about one person: its first lines give the years of a life."""
-    lead = [b.text for b in doc.parsed.blocks[:400] if b.type == "para" and len(b.text) > 60 and ". " in b.text][:2]
-    life = re.compile(r"\bborn\b[^.]{0,60}\d{4}|\b\d{4}\s?[–-]\s?(?:\w+ \d{1,2}, |\d{1,2} \w+ |c\. ?)?\d{4}\)")
-    return any(life.search(t[:450]) and re.search(r"\b(?:was|is) an?\b", t) for t in lead)
+    lead = [b.text for b in doc.parsed.blocks[:400] if b.type == "para" and len(b.text) > 60 and b.text.rstrip()[-1:] in ".]"][:2]
+    def lived(t):
+        m = passages._LIFE.search(t[:450])
+        y = [int(x) for x in re.findall(r"\d{4}", m[0])] if m else []
+        return bool(m) and (len(y) < 2 or y[-1] - y[0] >= 18)       # "(1858-1866)" is a colony, not a life
+    return any(lived(t) and re.search(r"\b(?:was|is) an?\b", t) for t in lead)
 
 
 def _voted(cands):
@@ -521,6 +539,14 @@ def _voted(cands):
             name = re.sub(r" \(.*", "", urllib.parse.unquote(c["url"].split("/wiki/", 1)[1]).replace("_", " "))
             if len(name.split()) >= 2:
                 c["voted"] = sum(name in o["title"] + " " + o["snippet"] for o in cands if "wikipedia.org" not in o["url"])
+
+
+def _meant(q, said, name):
+    """0.6 to 1: how much of the question's description stands in the sentences that name this person."""
+    near = set(tokens(" ".join(s for s in sentences(said) if name in s)))
+    want = [t for t in q.terms if t not in ("birth", "born", "year", "date", "biography")]
+    straight = any(re.match(r"[^.;]{0,60}?" + re.escape(name), said[m.end():]) for m in _NAMING.finditer(said))     # "named after Simon Fraser"
+    return 0.55 + 0.25 * sum(t in near for t in want) / (len(want) or 1) + 0.2 * straight
 
 
 def _hop(q, cands, left):
@@ -533,17 +559,28 @@ def _hop(q, cands, left):
         said = " ".join(s for b in d.parsed.blocks[:400] if b.type == "para" for s in sentences(b.text) if _NAMING.search(s))
         for h, text, _, _ in d.parsed.links:
             u = _canon(urllib.parse.urljoin(d.page.final_url, h).split("#")[0])
-            if len(text.split()) >= 2 and text[:1].isupper() and text in said and "/wiki/" in u and ":" not in u.split("/wiki/")[1] and _norm(u) not in have:
-                found.setdefault(u, {**search.cand(u, text, via="wikipedia"), "votes": 1, "pos": 0, "from": n})
-    new = list(found.values())[:6]
+            if len(text.split()) >= 2 and text[:1].isupper() and text in said and "/wiki/" in u and ":" not in u.split("/wiki/")[1]:
+                if _norm(u) in have:                    # already among the results: this link says it is the one meant
+                    c = next(c for c in cands if _norm(c["url"]) == _norm(u))
+                    if not c.get("doc"):
+                        found.setdefault(u, {**c, "from": n, "meant": _meant(q, said, text)})
+                    elif _person(c["doc"]):
+                        body = set(trust.evidence(c["doc"])["toks"])
+                        c["hop"] = max(c.get("hop", 0), sum(t in body for t in q.terms) / (len(q.terms) or 1) * (1 if n == 0 else 0.7) * _meant(q, said, text))
+                    continue
+                found.setdefault(u, {**search.cand(u, text, via="wikipedia"), "votes": 1, "pos": 0, "from": n, "meant": _meant(q, said, text)})
+    new = sorted(found.values(), key=lambda c: -c.get("meant", 1))[:8]
     if new and left > 1.2:
         _load_all(new, None, min(left, 4.0), False, soft=1.5)
+        told = [o["title"] + " " + o["snippet"] for o in cands if "wikipedia.org" not in o["url"]]
         for c in new:
             d = c.get("doc")
             if d and _person(d):
+                family = re.sub(r" \(.*", "", urllib.parse.unquote(c["url"].split("/wiki/", 1)[1]).replace("_", " ")).split()[-1]
+                c["voted"] = max(c.get("voted") or 0, sum(family in x for x in told) if not set(tokens(family)) & set(q.terms) else 0)
                 body = set(trust.evidence(d)["toks"])
-                c["hop"] = sum(t in body for t in q.terms) / (len(q.terms) or 1) * (1 if c["from"] == 0 else 0.7)
-                cands.append(c)
+                c["hop"] = sum(t in body for t in q.terms) / (len(q.terms) or 1) * (1 if c["from"] == 0 else 0.7) * c.get("meant", 1)
+                cands[:] = [x for x in cands if _norm(x["url"]) != _norm(c["url"])] + [c]
 
 
 def _brief(c):
@@ -579,6 +616,10 @@ def _rank_pages(q, who, cands, max_age, on_site):
             score += (0.35 + 0.3 / (1 + c["pos"])) * (host == "peps.python.org")
         elif c["via"] == "docs" and auth >= 0.9:
             score += 0.55 / (1 + 0.35 * c["pos"])       # the vendor's own index picked it for this query
+        if d and "birth" in q.terms and not on_site and "wikipedia.org/wiki/" in c["url"] and not _person(d):
+            score -= 0.5                                # a place or a building was not born
+        if not on_site and auth < 0.7 and not choosing and not c.get("sure"):
+            score -= 0.25                               # a fact is best cited from an official or reference page
         if d and "birth" in q.terms and _named(q, c) and _person(d):
             score += 0.6                                # born when? The article on that very person says so first
         score += 0.9 * c.get("hop", 0) ** 2 + (0.12 * min(4, c.get("voted", 0)) if not _named(q, c) else 0)
@@ -601,10 +642,21 @@ def _rank_pages(q, who, cands, max_age, on_site):
             fit = who.fit(title, c["url"], tokens(c["snippet"]))
         else:
             ev = trust.evidence(d)
-            found, top, _ = passages.pick(q.text, d.slices, keep=2, title=d.title, extra=who.wants)
+            found, top, fq = passages.pick(q.text, d.slices, keep=2, title=d.title, extra=who.wants, facets=() if on_site else who.facets)
+            if who.facets and not on_site:
+                score += 0.15 * fq.concerns - 0.3 * (not fq.concerns)
+                slug = tokens(re.sub(r"[/_.-]", " ", re.sub(r"\.\w+$", "", urllib.parse.urlsplit(c["url"]).path.rstrip("/").rsplit("/", 1)[-1])))
+                score += 0.4 * sum(x in who.terms or x in q.terms for x in slug) / (len(slug) or 1)     # on the concern as a whole
+                if len(slug) > 1 and slug[0] not in who.terms and slug[0] not in q.terms and "start" not in slug[0]:
+                    score -= 0.2                        # "microvms-encryption": one feature's own page
             aside = rank.asides(claim, d.slices)            # never quote a dissent as if it were the ruling
             top = [x for x in top if x[1].id not in aside] or top
             fit = who.fit(title, c["url"], ev["toks"][:4000])
+            if on_site and who.name:                        # many short pages on one topic, each written for someone else
+                words = set(ev["toks"][:4000])
+                about = sum(t in words for t in q.terms) / (len(q.terms) or 1)
+                near = who.own | set(tokens(" ".join(who.asks)))    # the reader's own words say more than the wider field
+                score += 0.3 * about * min(3, len(words & near)) + 0.1 * about * min(3, len(words & who.terms)) + 0.3 * about
             best, _, sent = top[0] if top else (0, None, "")
             if who.name and fit >= 0.3 and who.asks:    # quote what matters to this reader
                 rq = rank.Query(f"{q.text} {who.asks[0]}")

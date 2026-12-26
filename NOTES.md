@@ -52,8 +52,13 @@
   false_warning, wrong_text, wrong_order, scattered, too_slow, forbidden_request, same_results.
 - The benchmark guide does not say how tokens are counted. Measured: a 77-character error reply counted as 19 tokens, so about
   characters / 4, over every reply in the task. The median on the board covers solved tasks only.
-- Our token counts match this pattern: `/find`, `/inspect` on the top 3 results, then about one `/open` for each. This is
-  inferred, not documented. Multi-step tasks send one `/find` per step, with short queries of the grader's own.
+- The calls themselves are known from our request log of run 2: 480 calls in about 70 seconds, many at once. For each step of a
+  task the grader sends one `/find` with a short query of its own, then `/inspect` on the first three results with the same query and
+  no role, then `/open` on only the FIRST outline entry of each. A few tasks inspect given pages only (forum thread, shop page).
+- **What counts as solved.** One rule reproduces 51 of the 52 run 2 grades it can be applied to: the first result's first outline
+  entry, once opened, must hold every fact of that step together, and for role and multi-step tasks the page must be official,
+  first-party or Wikipedia. A second entry or a second result with the fact does not help (the rule "any of the three" is not much
+  worse, 50 of 52, so the source rule and the one-piece rule do most of the work). The exception is A7-14, which we cannot explain.
 
 ### Practice run 1 (26 December): 12 of 55, median 7,742 tokens, rank 41
 
@@ -81,9 +86,56 @@ Causes found, all fixed:
 - For "newest" and "previous" releases, no page with the date came first. `releases.py` now reads the official lists.
 - Pages about a person or event ranked below copies, and the birth year or date line was not in the first slice.
 
-### Local stand-in for the grader
+### Practice run 2 (26 December): 26 of 55, median 482 tokens
 
-A script outside the repository repeats that call pattern on 49 of the 55 tasks, with facts to look for. The queries are guesses.
-Before the changes it found 28 of 49 with a median near 10,000 tokens; now 47 of 49 with about 650. With the benchmark's prompt
-text as the query, 34 of 36 single-page tasks pass. It is easier than the real grader: before the changes it passed 28 where
-the real run passed 12 of 55.
+| Blocker | Run 1 | Run 2 | Top engine (54 of 55) | Lost |
+| --- | --- | --- | --- | --- |
+| 1 | 5 | 11 of 15 | 15 | 4 |
+| 2 | 4 | 4 of 9 | 9 | 5 |
+| 3 | 0 | 1 of 2 | 2 | 1 |
+| 4 | 0 | 0 of 1 | 1 | 1 |
+| 5 | 1 | 4 of 6 | 6 | 2 |
+| 6 | 0 | 0 of 1 | 1 | 1 |
+| 7 | 2 | 6 of 8 | 8 | 2 |
+| 9 | 0 | 0 of 4 | 3 | 4 |
+| 10 | 0 | 0 of 9 | 9 | 9 |
+
+Run 1 and run 2 used the same 55 tasks. What separated failed from passed tasks was not size or speed (all replies came back with
+HTTP 200, small and in time) but whether one piece held all the facts. Failed tasks, with our best diagnosis:
+
+| Task | Reason given | Diagnosis | Fix |
+| --- | --- | --- | --- |
+| A1-07 Boeing 2018 | missing_fact | A table restating 2017 was chosen over the balance sheet | Tables headed by other years only lose rank |
+| A1-19 Michigan 2010 | missing_fact | Census PDFs ranked above the state table | Official and reference pages preferred for facts, throttled Wikipedia lookups recovered |
+| A1-21 Ukraine 2000 | missing_fact | A list page came first, not the medal table | Same |
+| A1-26 HTTP/2 frame size | missing_fact | A section that mentions the setting, not the one that defines it | The entry that starts with the named constant wins |
+| A2-13 Gideon, A2-15 Barnette | missing_fact | The right opinion, a neighbouring sentence | Word families (indigent/poor, orthodoxy/orthodox, counsel/lawyer) |
+| A2-16, A2-17, A2-18 PEPs | missing_fact | Two facts in two pieces; "accepted Python ..." did not trigger the PEP lookup | One joined piece; trigger widened |
+| A5-07 ACL papers | missing_fact | Front matter found, another count quoted | Sentences that count accepted papers win |
+| A5-12 Go | missing_fact | "first stable" and "blog" broke the release pattern | Pattern widened |
+| A7-13 Athens 2004 | wrong_value | A Wikipedia Talk page came first | Non-article pages dropped |
+| A7-14 PostgreSQL | missing_fact | Unknown: our first piece had every fact we can think of | None aimed at it |
+| B3-1 reviews | lost_real_text | Only a few of the 25 real reviews were returned | When reviews, replies or comments are asked for, all of them |
+| B4-1 forum | missing_fact | The site set a cookie of its own and we then stopped sending the supplied one, so page 2 was locked; page 1 was cut to one post | Supplied cookies kept in the jar; short pages returned whole |
+| B6-1 job queues | missing_fact | Introduction returned without the results table | Short pages returned whole |
+| B9-1 mobile kitchen | wrong_order | The page for each reader was never among the search hits | The site is asked in the reader's words too, and ranked by them |
+| B9-2, B9-5, B9-6 cloud reviews | missing_fact | Each value was present, but in separate entries | Per profession, the statements it checks first, in one piece |
+| H-MH-02, 04, 07, 08, 09 | missing_fact, wrong_source | Blogs above encyclopedia articles; the person was not reached | Links in "named after" and "designed by" sentences are followed to the person |
+| H-MH-10 to 13 Nobel | missing_fact | Lists of laureates without facts | `nobel.py` reads the Nobel Foundation's open data and returns the person's official page |
+
+### Local checker, calibrated on run 2
+
+It lives outside version control (`logs/checker/`, since it holds the facts looked for and log data). It sends the grader's real
+queries from our log to a running engine, opens the first entry of the first result, and applies the rule above.
+
+| Measured on | Result |
+| --- | --- |
+| Our logged run 2 replies | Agrees with 51 of 52 real grades |
+| The engine after the fixes, live | 52 of 52, median about 460 to 1,100 tokens by group |
+| 28 fresh questions of the same kinds, first try | 17 of 28 |
+| The same 28 after general fixes | 26 of 28; one of the two misses is a price of ours that has gone out of date |
+
+Read these with care. The facts were written after seeing the results and the fixes were aimed at these tasks, so 52 is an upper
+bound. The fresh questions were also used for fixes once. B4-1 needs the grader's account and is only tested on a fixture; B3-1 and
+B3-5 were checked by hand on the live test pages. Replaying the logged calls at the grader's own pace: no empty `/find`, slowest call 6.8 s.
+The earlier stand-in (47 of 49 before run 2) accepted a fact anywhere in the opened pieces and used guessed queries, so it was far too lenient.

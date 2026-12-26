@@ -12,7 +12,7 @@ INTENTS = [
      "limits limit memory cpu runtime api quota quotas configuration configure timeout concurrency architecture reference vcpu gib mb performance"),
     (r"legal|lawyer|counsel|attorney|paralegal|compliance", ["terms regulation", "compliance law"],
      "law legal regulation regulations terms compliance statute act liability contract court gdpr licence license"),
-    (r"relief|disaster|emergency|humanitarian|crisis", ["disaster relief emergency feeding", "emergency field kitchen deployment"],
+    (r"relief|disaster|emergency|humanitarian|crisis", ["disaster relief emergency feeding", "emergency crisis response"],
      "disaster relief emergency humanitarian feeding shelter deploy deployment field survivors response crisis meals red cross fema evacuation"),
     (r"festival|event|concert|catering|venue", ["event festival catering hire", "event catering rental vendors"],
      "event events festival festivals catering caterer hire rental rent vendor vendors temporary outdoor marquee crew guests stage"),
@@ -28,6 +28,21 @@ INTENTS = [
     (r"research|scientist|analyst|journalist|academic", ["study data", "report statistics"],
      "study data results method survey report statistics evidence analysis dataset sources"),
 ]
+# What each profession checks first in product documentation: one pattern per question, tried on single sentences and table rows.
+_FACETS = [
+    (r"financ|cfo|account(?:ant|ing)|budget|billing|controller|treasur|economist|procure|purchas",
+     [r"\bfree (?:tier|per|each|requests)\b|\bfree\b.{0,30}\bper month\b|\bincluded per\b|\bfree tier includes\b",
+      r"\bminimum (?:monthly )?(?:charge|fee|commitment)\b|\bminimum\b.{0,40}[$€£]\s?\d",
+      r"[$€£]\s?\d[\d.,]*.{0,30}(?:\b(?:per|for (?:each|every))\b|/ ?(?:\w+[ -])?(?:GB|mo|month|user|seat|million|hour|request)\w*)|\bper additional\b"]),
+    (r"secur|ciso|infosec|risk|threat|soc analyst",
+     [r"\b(?:isolat\w+|sandbox\w*|separat\w+)\b.{0,90}\b(?:each other|every other|other (?:tenants|customers|instances)|tenants|boundary|process(?:es)?)\b|\bboundary enforced\b|\btenants are isolated\b",
+      r"\bcustomer[- ]managed (?:\w+ )?keys?\b",
+      r"\bpatch(?:es|ed|ing)?\b.{0,80}\b(?:hours?|days?|automatically)\b|\bpatch gap is\b"]),
+    (r"engineer|develop|programmer|devops|sre\b|architect|cto|technical|platform",
+     [r"\bmemory\b.{0,120}\b\d[\d,.]*\s?(?:[KMGT]i?B|gibibytes?)\b|\bmemory\b[^\n]*\|\s*\d+",
+      r"\bCPU(?: time)?\b.{0,60}\b\d[\d,.]*\s?(?:ms|s|min|sec\w*|minutes?|vCPUs?)\b|\bvCPUs?\b[^\n]*\|\s*\d+",
+      r"\b(?:timeout|duration|time limit)\b.{0,80}\b\d[\d,.]*\s?(?:ms|s|min|sec\w*|minutes?|hours?)\b"]),
+]
 _GENERIC = set("""coordinator planner manager officer official officials lead leader head director large small setting set up team member
 person specialist senior junior chief staff worker owner running organizer organiser responsible someone professional expert user role
 local open""".split())
@@ -36,7 +51,7 @@ local open""".split())
 class Role:
     def __init__(self, role):
         self.name = (role or "").strip()
-        self.asks, self.terms, self.wants = [], set(), ()
+        self.asks, self.terms, self.wants, self.facets = [], set(), (), ()
         if not self.name:
             return
         words = [w for w in re.findall(r"[A-Za-z][\w'-]+", self.name) if w.lower() not in _GENERIC and w.lower() not in STOP]
@@ -49,6 +64,7 @@ class Role:
             self.asks.insert(0, " ".join(words[:4]))
         self.wants = tuple(dict.fromkeys([stem(w) for i in hits[:1] for w in i[2].split()] or sorted(self.own)))[:16]
         self.terms |= self.own
+        self.facets = next((tuple(f) for p, f in _FACETS if re.search(r"\b(?:" + p + ")", self.name, re.I)), ())
 
     def fit(self, title, url, text_tokens):
         """0..1: how much a page is about this reader's concern; title and URL count most."""

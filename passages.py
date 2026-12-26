@@ -20,6 +20,10 @@ _TERMS = re.compile(r"\bfree tier\b|\bfree (?:per|requests)|\bincluded per\b|\bm
 _RULE = re.compile(r"\b(?:cannot|must|may not|shall|no (?:state|official|person|one)|is (?:not |un)?(?:constitutional|entitled|required)|we (?:hold|conclude)|there is no)\b", re.I)
 
 
+# "born 26 April 1917", "(April 26, 1917 – May 16, 2019)"
+_LIFE = re.compile(r"\bborn\b[^.]{0,60}\d{4}|\b\d{4}\s?[–—-]\s?[^()\n]{0,30}\b\d{4}\)", re.I)
+
+
 def _kind(q):
     """How much more a sentence or row is worth when it holds the kind of value asked for."""
     terms, tests = set(q.terms), []
@@ -27,6 +31,8 @@ def _kind(q):
         tests += [_MONEY, _TERMS]
     if terms & _LIMIT:
         tests.append(_SIZE)
+    if {"paper", "accept"} <= terms:
+        tests.append(re.compile(r"\b\d[\d,]{2,}\s+(?:\w+\s+){0,2}papers (?:were )?accepted|\baccepted \d[\d,]{2,}", re.I))
     if "version" in terms:
         tests.append(re.compile(r"\b\d+\.\d+\b"))
     if q.wants_date:
@@ -127,6 +133,9 @@ def _table(q, s, w, v):
             v += 0.8                                    # the statement itself, not a note about one line of it
         elif not s.title.startswith("Figures tagged"):
             v -= 0.25
+    seen = set(re.findall(r"\b(?:19|20)\d\d\b", " ".join([head, s.title, *cols, *rows[:3]])))
+    if q.year and seen and q.year not in seen:          # columns for other years
+        v -= 0.5
     yield v + 0.75 * named, s.id if small else f"{s.id}~r{'.'.join(str(i) for i in sorted(got))}", None
 
 
@@ -135,7 +144,8 @@ def _text(q, s, w, v):
     about = len(name) >= 2 and sum(t in q.terms and w.get(t, 0) > 0.5 for t in name) >= 0.6 * len(name)       # the section on just this
     if len(s.content) <= (1800 if about else WHOLE) and not s.title.startswith("Majority opinion"):
         best = max((rank.coverage(q, w, tokens(u)) for _, u in units(s.content)), default=0)
-        yield v + 0.5 * (0.55 * best + 0.45 * rank.coverage(q, w, tokens(s.content))), s.id, s.content
+        many = _kind(q)(s.content)
+        yield v + 0.5 * many * (0.55 * best + 0.45 * rank.coverage(q, w, tokens(s.content))), s.id, s.content
         return
     us = units(s.content)
     bags = [tokens(u) for _, u in us]
@@ -160,6 +170,14 @@ def _text(q, s, w, v):
         c = rank.coverage(q, w, [t for x in bags[a:b + 1] for t in x])
         best.append((0.55 * each[i] + 0.45 * c, a, b))
     best.sort(key=lambda x: (-x[0], x[1]))
+    for name in re.findall(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b", q.text):
+        i = next((i for i, (_, u) in enumerate(us) if u.startswith(name) and len(u) < len(name) + 30), None)
+        if i is not None:                               # the entry that defines the constant asked about
+            b = i
+            while b + 1 < len(us) and b - i < 8 and sum(len(u) for _, u in us[i:b + 2]) <= ROOM + 150 and not re.match(r"[A-Z][A-Z0-9]*_[A-Z0-9_]+ ?\(", us[b + 1][1]):
+                b += 1
+            yield v + 1.2, f"{s.id}~{i}-{b}", None
+            return
     if best:
         top, a, b = best[0]
         yield v + 0.5 * top, f"{s.id}~{a}-{b}", None
@@ -220,28 +238,92 @@ def find(slices, id):
     return None
 
 
+def _labels(text):
+    return {" ".join(tokens(next((c for c in _cells(r) if re.search(r"[A-Za-z]{3}", c)), ""))) for r in table_parts(text)[2]} - {""}
+
+
 def _together(out, slices):
-    """Text passages in one piece, so the first one opened holds what the page has on the question. Tables stay apart."""
-    texts = [x for x in out if x[1].kind == "section"]
-    if len(texts) < 2:
-        return out
-    ids = ",".join(x[2] for x in texts)
-    hit = find(slices, ids) if len(ids) <= 200 else None
-    if not hit:
-        return out
-    one = (texts[0][0], texts[0][1], ids, hit[1])
-    rest = [x for x in out if x[1].kind != "section"]
-    return [one] + rest if out[0] is texts[0] else rest[:1] + [one] + rest[1:]
+    """All passages in one piece: a reader who opens only the first entry gets everything the page has on the question."""
+    while len(out) > 1:
+        ids = ",".join(x[2] for x in out)
+        hit = find(slices, ids) if len(ids) <= 200 else None
+        if hit:
+            return [(out[0][0], out[0][1], ids, hit[1])]
+        out = out[:-1]
+    return out
 
 
-def pick(query, slices, keep=KEEP, extra=(), title=""):
+def _firm(text):
+    """0..2: whether a statement gives a figure, and says what it applies to."""
+    return bool(re.search(r"\d", text)) + bool(re.search(r"\benforced\b|\beach\b.{0,60}\bevery other\b|\b(?:variables?|requests?|invocations?)\b|\bincluded\b.*\badditional\b", text, re.I))
+
+
+def _concerns(query, slices, facets, title):
+    """For a reader with a known profession: the best sentence or row on each thing that profession checks. [(score, slice, id, content)]"""
+    dull = set(tokens(title))
+    asked = set(rank.Query(query).terms) - dull
+    n, found = len(slices) or 1, []
+    for f, pat in enumerate(facets):
+        test, hits = re.compile(pat, re.I), []
+        for pos, s in enumerate(slices):
+            if s.boiler or s.id.startswith(("hidden-", "links")) or re.search(r"\bexamples?\b|\bchangelog\b", s.title, re.I):
+                continue
+            name = set(tokens(s.title.split(" > ")[-1]))
+            base = 0.5 * (1 - pos / n) + 0.3 * bool(name & asked)
+            if s.kind == "table":
+                rows = table_parts(s.content)[2]
+                label = [i for i, r in enumerate(rows) if test.search(r)]
+                if label:
+                    at = max(label, key=lambda i: (_firm(rows[i]), -i))
+                    few = sorted({at, *label[:2]}) if len(rows[at]) < 300 else [at]        # a price list is read by its first lines
+                    hits.append((base + 0.1 + 0.25 * _firm(rows[at]), s, "r" + ".".join(map(str, few)), rows[at]))
+                continue
+            us = units(s.content)
+            fits = [(_firm(u), -i) for i, (_, u) in enumerate(us) if len(u) < 700 and test.search(u)]
+            if fits:
+                firm, i = max(fits)
+                i, u = -i, us[-i][1]
+                a, b = max(0, i - 2), min(len(us) - 1, i + 1)
+                while sum(len(x) for _, x in us[a:b + 1]) > 520 and b > a:
+                    a, b = (a + 1, b) if a < i else (a, b - 1)
+                while b + 1 < len(us) and us[b + 1][1].startswith("- ") and sum(len(x) for _, x in us[a:b + 2]) < 520:
+                    b += 1                              # the rest of a short list belongs with it
+                hits.append((base + 0.25 * firm + 0.3 * (len(asked & set(tokens(" ".join(x for _, x in us[max(0, i - 5):i + 1])))) > 0), s, f"{a}-{b}", u))
+        if hits:
+            found.append((f, max(hits, key=lambda h: h[0])))
+    out = []
+    for f, (v, s, part, _) in found:
+        same = next((k for k, x in enumerate(out) if x[1] is s and part[0] == "r" and "~r" in x[2]), None)
+        if same is not None:                            # another row of a table already chosen
+            rows = sorted({int(i) for i in (out[same][2].split("~r")[1] + "." + part[1:]).split(".")})[:6]
+            i = f"{s.id}~r{'.'.join(map(str, rows))}"
+            out[same] = (out[same][0] + v, s, i, find([s], i)[1])
+        elif not any(x[1] is s and x[2].endswith(part) for x in out):
+            i = f"{s.id}~{part}"
+            hit = find([s], i)
+            if hit and not any(hit[1] in x[3] or x[3] in hit[1] for x in out):
+                out.append((v, s, i, hit[1]))
+    return out, len(found)
+
+
+def pick(query, slices, keep=KEEP, extra=(), title="", facets=()):
     """[(score, slice, id, content)] best first: few, short and different from each other."""
+    if facets:
+        got, n = _concerns(query, slices, facets, title)
+        if got:
+            q = rank.Query(query)
+            q.concerns = n
+            return _together(got, slices) if keep > 2 else got, [(0.4 + 0.3 * n + 0.3 * min(1.5, got[0][0]), got[0][1], got[0][3])], q
     q = rank.focus(query)
     for t in extra:                                     # what this reader cares about, when the question does not say
         if t not in q.terms:
             q.terms.append(t)
     whole = [s for s in slices if not s.boiler and s.id != "top"]
-    if len(whole) > 1 and all(s.kind == "section" and "," not in s.id for s in whole) and sum(len(s.content) for s in whole) < 1100:
+    talk = [s for s in whole if s.ugc] if re.search(r"\b(?:reviews?|repl(?:y|ies)|comments?|answers?)\b", query, re.I) else []
+    if talk and sum(len(s.content) for s in talk) < 6000 and len(",".join(s.id for s in talk)) <= 200:
+        ranked, _ = rank.score_slices(q, talk)          # what people wrote was asked for: all of it, in order
+        return [(1.0, talk[0], ",".join(s.id for s in talk), find(slices, ",".join(s.id for s in talk))[1])], ranked or [(1.0, talk[0], "")], q
+    if len(whole) > 1 and sum(len(s.content) for s in whole) < 2000 and all(s.kind != "table" or s.content.count("\n") < 14 for s in whole):
         ids = ",".join(s.id for s in whole)             # a short page is its own best passage
         if len(ids) <= 200:
             q = rank.focus(query)
@@ -278,6 +360,8 @@ def pick(query, slices, keep=KEEP, extra=(), title=""):
         x, s, i, c, bag = best
         if out and gain(best) < 0.6 * out[0][0]:
             break
+        if s.kind == "table" and any(o[1].kind == "table" and _labels(c) & _labels(o[3]) for o in out):
+            continue                                    # a second table on the same rows only adds conflicting figures
         if len(bag) < 2 or any(len(bag & b) > 0.8 * min(len(bag), len(b)) for b in seen) or out and len(c) > room:
             continue
         seen.append(bag)
@@ -291,4 +375,11 @@ def pick(query, slices, keep=KEEP, extra=(), title=""):
         if s.kind == "table" and len(s.content) > 900:
             i = f"{s.id}~r" + ".".join(str(n) for n in range(min(5, len(table_parts(s.content)[2]))))
         out = [(0.0, s, i, (find([s], i) or (s, s.content))[1])]
+    if {"birth", "born"} & set(q.terms) and not any(_LIFE.search(o[3]) for o in out[:1]):
+        lead = [x for x in slices[:12] if not x.boiler and x.kind == "section" and _LIFE.search(x.content)]
+        top = next((x for x in lead if any(len(u) > 60 and _LIFE.search(u) for _, u in units(x.content))), None)
+        if top:                                         # a person's dates stand in the opening lines
+            i = next((n for n, (_, u) in enumerate(units(top.content)) if len(u) > 60 and _LIFE.search(u)), 0)
+            i = "top" if top.id == "top" else f"{top.id}~{max(0, i - 1)}-{i + 1}"
+            out = [(out[0][0] + 0.1 if out else 0.5, top, i, (find([top], i) or (0, top.content))[1])] + [o for o in out if o[1] is not top][:1]
     return _together(out, slices), ranked, q

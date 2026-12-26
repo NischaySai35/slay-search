@@ -6,6 +6,7 @@ import re
 import urllib.parse
 
 import fetch
+import nobel
 import parse
 import releases
 import sec
@@ -193,7 +194,7 @@ def rfcs(query):
 
 def peps(query):
     nums, via, sure = re.findall(r"\bPEP[\s-]?(\d{1,4})\b", query, re.I), "primary", 0.9
-    if not nums and not (re.search(r"\bpython\b", query, re.I) and re.search(r"\b(?:peps?|proposals?)\b", query, re.I)):
+    if not nums and not (re.search(r"\bpython\b", query, re.I) and re.search(r"\b(?:peps?|proposals?)\b|\baccepted python\b", query, re.I)):
         return []
     data = json.loads(fetch.get("https://peps.python.org/api/peps.json", timeout=5).text)
     if not nums:
@@ -203,9 +204,9 @@ def peps(query):
         for t in q:
             w[t] = 1 / (1 + sum(t in s for s in titles.values()))
         done = re.search(r"\baccepted\b|\bfinal\b", query, re.I)
-        scored = sorted(((len(q & s) - 1.5 * bool(done and data[n]["status"] not in ("Accepted", "Final", "Active")), sum(w[t] for t in q & s), n)
+        scored = sorted(((len(q & s) + 0.9 * len(q & s) / (len(s) or 1) + any(x in query for x in re.findall(r"\w+ [^\w\s,.–-]+ \w+", data[n]["title"])) - 1.5 * bool(done and data[n]["status"] not in ("Accepted", "Final", "Active")), sum(w[t] for t in q & s), n)
                          for n, s in titles.items()), reverse=True)
-        clear = scored[0][0] >= 3 and scored[0][0] > scored[1][0]       # one title names what the question describes
+        clear = scored[0][0] >= 3 and scored[0][0] > scored[1][0] + 0.1       # one title names what the question describes
         nums, via = [n for k, v, n in scored[:1 if clear else 5] if v > 0 and k >= 2], "primary" if clear else "guess"
         sure = 0.9 if clear else 0
     return [{**cand(f"https://peps.python.org/pep-{int(n):04d}/", f"PEP {n} – {data[str(int(n))]['title']}",
@@ -311,7 +312,9 @@ def docs(query, who=None):
     roots = {u for u in jobs if re.search(r"//[^/]+/(?:llms\.txt)?$", u)}
     for src, links in listed.items():
         for l, t in links:
-            if l in bag:
+            if l in bag:                            # an index lists a page under several headings: keep the one asked for
+                if len(set(want) & set(tokens(t))) > len(set(want) & set(tokens(bag[l][0]))):
+                    bag[l] = (t, bag[l][1] | set(tokens(t)))
                 continue
             words = set(tokens(t + " " + urllib.parse.urlsplit(l).path))
             if scope and not l.endswith("llms.txt") and not scope & set(urllib.parse.urlsplit(l).path.lower().split("/")) \
@@ -322,6 +325,10 @@ def docs(query, who=None):
             bag[l] = (t, set(tokens(t + " " + re.sub(r"[/_.-]", " ", urllib.parse.urlsplit(l).path))))
     for t in set(want) | role:
         df[t] = sum(t in b for _, b in bag.values())
+    first = lambda l: re.split(r"[-_.]", urllib.parse.urlsplit(l).path.rstrip("/").rsplit("/", 1)[-1])[0].lower()
+    family = {}
+    for l in bag if role else ():
+        family[first(l)] = family.get(first(l), 0) + 1
     for l, (t, b) in bag.items():
         if l.endswith((".txt", ".xml", ".zip", ".pdf.gz")) or len(t) < 2:
             continue
@@ -334,9 +341,16 @@ def docs(query, who=None):
             if years and asked:
                 v *= 1.6 if years & asked else 0.5
             v *= 0.4 + len([x for x in name if x in role or x in want]) / (len(name) or 1)      # "Limits" beats "Rate limiting binding"
+            if len(name) > 1 and " ".join(name) in " ".join(tokens(query)):
+                v *= 1.5                                # the question says the page's very title
+            if role:                                    # and a page on the whole concern beats one on a single feature
+                slug = tokens(re.sub(r"[/_.-]", " ", urllib.parse.urlsplit(l).path.rstrip("/").rsplit("/", 1)[-1].rsplit(".", 1)[0]))
+                v *= 0.4 + len([x for x in slug if x in role or x in want]) / (len(slug) or 1)
+                if family[first(l)] >= 4 and stem(first(l)) not in role | set(want):
+                    v *= 0.6                            # one of a feature's own pages
             u = _human(l)
             scored[u] = max(scored.get(u, (0, ""))[0], v), t
-    top = sorted(scored.items(), key=lambda x: -x[1][0])[:8]
+    top = sorted(scored.items(), key=lambda x: -x[1][0])[:12 if role else 8]
     out = [cand(u, t.split(" - ")[0], t, via="docs") for u, (v, t) in top]
     vol = next((m.group(1) for c in out for m in [re.match(r"https://aclanthology\.org/volumes/([\w.-]+)/", c["url"])] if m), None)
     if vol and re.search(r"front ?matter|accept|preface|chairs?|statistics|how many", query, re.I):
@@ -354,6 +368,6 @@ def primary(query):
     """Known public records the query names by citation, number or filing."""
     out = []
     for group in search.gather([(cases, query), (rfcs, query), (peps, query), (sec.candidates, query),
-                               (releases.candidates, query), (releases.proceedings, query)], 7):
+                               (releases.candidates, query), (releases.proceedings, query), (nobel.candidates, query)], 7):
         out += group
     return out

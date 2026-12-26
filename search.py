@@ -58,7 +58,7 @@ def wikipedia(query):
     found = {}
     for row in itertools.zip_longest(*lists):
         for x in row:
-            if x:
+            if x and not re.match(r"(?:Talk|User|Draft|Template|Portal|Category|File|Wikipedia)(?: talk)?:", x["title"]):
                 found.setdefault(x["title"], x)
     return [cand("https://en.wikipedia.org/wiki/" + urllib.parse.quote(t.replace(" ", "_"), safe="(),:'!/"),
                  t + " - Wikipedia", _strip(x.get("snippet")), via="wikipedia") for t, x in list(found.items())[:9]]
@@ -86,6 +86,9 @@ def titled(query):
         return []
     page = fetch.get("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
         {"action": "query", "format": "json", "redirects": 1, "prop": "info|pageprops", "ppprop": "disambiguation", "titles": "|".join(names)}), timeout=4)
+    if page.status != 200:                              # throttled: the article address of a proper name is easy to guess, and a wrong one is only a 404
+        proper = [n for n in names if len(n.split()) >= 2 and all(x[:1].isupper() or x.lower() in STOP for x in n.split())]
+        return [cand("https://en.wikipedia.org/wiki/" + urllib.parse.quote(n.replace(" ", "_"), safe="/:(),'!*"), n, via="wikipedia") for n in proper[:2]]
     data = json.loads(page.text).get("query", {})
     moved = {x["from"]: x["to"] for k in ("normalized", "redirects") for x in data.get(k, [])}
     real = {p["title"] for p in data.get("pages", {}).values() if "missing" not in p and "pageprops" not in p and p.get("length", 0) > 2500}

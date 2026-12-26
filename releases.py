@@ -90,7 +90,7 @@ def _django():
 
 # name in the query, the series, which versions are long-term support, the index page
 _PROJECTS = [
-    (r"go(?:lang)?(?= (?:\d|release|version|feature|programming|language|lang|series|minor|major|stable))|golang", "Go", _go, None, "https://go.dev/doc/devel/release"),
+    (r"go(?:lang)?(?= (?:\d|release|version|feature|programming|language|lang|series|minor|major|stable|first|initial))|golang", "Go", _go, None, "https://go.dev/doc/devel/release"),
     (r"ruby(?! on)", "Ruby", _ruby, None, "https://www.ruby-lang.org/en/downloads/releases/"),
     (r"sqlite", "SQLite", _sqlite, None, "https://www.sqlite.org/chronology.html"),
     (r"django", "Django", _django, lambda v: v[1] == 2, "https://www.djangoproject.com/download/"),

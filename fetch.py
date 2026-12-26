@@ -249,13 +249,21 @@ def get(url, account=None, timeout=TOTAL_TIMEOUT, headers=None):
             ev.set()
 
 
+def _cookie_host(url):
+    host = host_of(url)
+    return host if "." in host else host + ".local"         # how http.cookiejar names a host without a dot
+
+
 def _account_get(url, account, akey, timeout):
     """Use the supplied account on its own host only: cookie first, then the site's own login form."""
     with _lock:
         jar = _jars.setdefault(akey, http.cookiejar.CookieJar())
     cookie = str(account.get("cookie") or "").replace("\r", "").replace("\n", "")
-    hdr = {"Cookie": cookie} if cookie and not len(jar) else {}
-    page = _request(url, headers=hdr, jar=jar, timeout=timeout)
+    if cookie and not any(c.name in cookie for c in jar):   # into the jar, so it goes along with whatever the site sets later
+        for name, _, value in (x.strip().partition("=") for x in cookie.split(";")):
+            if name:
+                jar.set_cookie(http.cookiejar.Cookie(0, name, value, None, False, _cookie_host(url), False, False, "/", True, False, None, True, None, None, {}))
+    page = _request(url, jar=jar, timeout=timeout)
     import signals
     if account.get("login_url") and account.get("password") and (
             page.status in (401, 403) or signals.looks_locked(page.text, page.final_url)):

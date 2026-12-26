@@ -47,6 +47,10 @@ class Site(http.server.BaseHTTPRequestHandler):
             path = "members.txt" if ok else "locked.html"
             if ok:
                 return self.send(b"<title>Members</title><main><h1>Members price list</h1><p>The members price is 41 euros per crate this season.</p></main>")
+        if path == "thread":                             # a forum that sets its own visitor cookie and shows replies to members only
+            page, ok = dict(urllib.parse.parse_qsl(u.query)).get("page", "1"), "sid=ok" in self.headers.get("Cookie", "")
+            body = f"<p class=reply>Reply {page}A: I cleaned the intake grille.</p><p class=reply>Reply {page}B: swap the thermal fuse, that is the fix that works.</p>" if ok else "<p>Sign in to continue.</p>"
+            return self.send(f"<title>Pump trips</title><h1>Pump trips, page {page}</h1><p>My pump trips after some time.</p>{body}".encode(), Set_Cookie=f"visit={page}; Path=/")
         if path == "drip":                               # a large page on a slow line
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -215,6 +219,61 @@ def account_stays_on_its_host():
     assert not any(h.startswith("localhost") for h, _ in posts)      # the login page of another host never sees the password
 
 
+def first(url, query, role=""):
+    """What a reader gets who opens only the first entry of the outline."""
+    o = call("/inspect", url=url, query=query)["outline"][0]["slice_id"]
+    return call("/open", url=url, slice_id=o)["content"]
+
+
+@test
+def account_cookie_lasts_across_pages():
+    acct = {"username": "", "password": "", "login_url": "", "cookie": "sid=ok"}
+    for url in (f"{SITE}/thread", f"{SITE}/thread?page=2", f"{SITE}/thread?page=3"):
+        r = call("/inspect", url=url, query="replies and the fix that works", account=acct)
+        text = call("/open", url=url, slice_id=r["outline"][0]["slice_id"], account=acct)["content"]
+        assert "cleaned the intake" in text and "thermal fuse" in text, (url, text)
+
+
+@test
+def first_entry_holds_the_whole_answer():
+    sys.path.insert(0, os.path.dirname(HERE))
+    import passages
+    import slices as sl
+    S = lambda id, title, content, kind="section", **k: sl.Slice(id=id, title=title, kind=kind, content=content, **k)
+    limits = [S("s1", "Limits > Overview", "This page lists what the service allows. " * 12),
+              S("t2", "Limits > Plan limits", "| Feature | Paid |\n| --- | --- |\n| Requests | No limit |\n| CPU time | 5 min |\n| Memory | 128 MB |", "table"),
+              S("s3", "Limits > Regions", "Regions are listed elsewhere, with a map of each one. " * 12)]
+    from roles import Role
+    got, _, _ = passages.pick("Acme Jobs paid plan", limits, title="Limits", facets=Role("engineering").facets)
+    assert len(got) == 1 and "128 MB" in got[0][3] and "5 min" in got[0][3], got
+    spec = [S("s1", "Settings", "SETTINGS_A_SIZE (0x01):\nThe initial value is 4,096 octets.\nSETTINGS_MAX_ROOM (0x02):\nThe size of the largest room.\n"
+              "The initial value is 16,384 octets.\nOther values are a connection error of type ROOM_ERROR.\n" + "More words follow on other things. " * 40),
+            S("s2", "Use", "A sender keeps below SETTINGS_MAX_ROOM at all times. " * 9)]
+    got, _, _ = passages.pick("SETTINGS_MAX_ROOM definition value error", spec, title="Spec")
+    assert "16,384" in got[0][3] and "ROOM_ERROR" in got[0][3], got
+
+
+@test
+def nobel_prizes_by_description():
+    sys.path.insert(0, os.path.dirname(HERE))
+    import nobel
+    rows = [("Ada Example", "female", "1901-02-03", "Berlin", "Germany", 1931, "Chemistry", "for the discovery of examplium", "ada"),
+            ("Bo Sample", "male", "1899-05-06", "Paris", "France", 1931, "Chemistry", "for the discovery of examplium", "bo"),
+            ("Bo Sample", "male", "1899-05-06", "Paris", "France", 1950, "Physics", "for work on samples in cold light", "bo2")]
+    data = [{"name": n, "words": set(nobel.tokens(n)), "spots": {c.lower(), l.lower()}, "sex": g, "born": b, "n": int(u == "bo2"), "place": f"{c}, {l}", "year": y,
+             "field": f.lower(), "why": w, "said": set(nobel.tokens(w)), "all": set(nobel.tokens(w)), "url": f"https://www.nobelprize.org/{u}/facts/"} for n, g, b, c, l, y, f, w, u in rows] \
+        + [{"name": f"Other {i}", "words": {"other"}, "spots": {"oslo"}, "sex": "male", "born": "1900-01-01", "n": 0, "place": "Oslo", "year": 1900 + i, "field": ("chemistry", "physics")[i % 2], "why": "", "said": {f"thing{i}"}, "all": set(), "url": f"https://x/{i}"} for i in range(60)]
+    real, nobel._rows = nobel._rows, lambda: data
+    try:
+        ask = lambda q: [c["url"].split("/")[3] for c in nobel.candidates(q)]
+        assert ask("Nobel chemistry examplium discovery woman laureate birth") == ["ada"]
+        assert ask("Nobel chemistry examplium discovery Paris born co-laureate") == ["bo"]
+        assert ask("Nobel physics samples cold light later prize") == ["bo2"]
+        assert ask("how to grow tomatoes") == [] and ask("who gives out the Nobel prizes") == []
+    finally:
+        nobel._rows = real
+
+
 @test
 def filing_year_and_pdf():
     sys.path.insert(0, os.path.dirname(HERE))
@@ -296,6 +355,7 @@ def replies_are_small_and_answer_first():
 
 @test
 def passages_pick_rows_and_keep_links():
+    sys.path.insert(0, os.path.dirname(HERE))
     sys.path.insert(0, os.path.dirname(HERE))
     import passages
     import parse

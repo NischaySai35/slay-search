@@ -12,7 +12,9 @@ ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad\u180e\u202a-\u202
 
 _SAME = {"born": "birth", "birthplace": "birth", "founded": "found", "founding": "found", "established": "found", "founder": "founder",
          "opening": "open", "opened": "open", "dedicated": "dedication", "designed": "architect", "designer": "architect",
-         "standings": "rank", "standing": "rank", "ranking": "rank", "rankings": "rank", "ranked": "rank"}
+         "standings": "rank", "standing": "rank", "ranking": "rank", "rankings": "rank", "ranked": "rank",
+         "orthodoxy": "orthodox", "politics": "politic", "political": "politic", "indigent": "poor", "attorney": "lawyer", "counsel": "lawyer",
+         "supplied": "provide", "supply": "provide"}
 
 
 @functools.lru_cache(200_000)

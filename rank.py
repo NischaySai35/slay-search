@@ -22,6 +22,7 @@ class Query:
         self.pairs = {(a, b) for a, b in zip(seq, seq[1:]) if a in self.terms and b in self.terms}
         y = re.search(r"\b(?:FY|fiscal(?: year)?)\s?(20\d\d)\b", self.text, re.I) or re.search(r"\b(20\d\d)\b", self.text)
         self.year = y.group(1) if y else None
+        self.concerns = 0                               # how many of a profession's usual questions a page answers
         self.wants_date = bool(re.search(r"\b(?:when|years?|dates?|birth\w*|born|founded|opened|launch\w*|dedicat\w+|released?|history)\b", self.text, re.I))
         self.flow = bool(re.search(r"\b(?:revenue|sales|net income|earnings|expenses?|cash flows?|operating income|per share)\b", self.text, re.I))
         self.wants_number = bool(re.search(
