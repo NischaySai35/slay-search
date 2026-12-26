@@ -816,6 +816,35 @@ def login_without_a_given_address():
     assert "login_required" in {w["code"] for w in r["warnings"]}, r
 
 
+@test
+def a_shared_page_goes_to_the_reader_it_suits_best():
+    engine, *_ = modules()
+    fin, eng = (("price",), ("a", "b")), (("limit",), ("c",))
+    for order in ([(fin, 0), (eng, 1)], [(eng, 1), (fin, 0)]):
+        store = type(engine._asked)()
+        for (w, f), at in order:
+            engine._share(store, "k", w, f, at)
+        assert store["k"] == (*fin, 0), store
+    store = type(engine._asked)()
+    engine._share(store, "k", *fin, 0)
+    engine._share(store, "k", *eng, 0)
+    assert store["k"] == (("limit", "price"), ("a", "b", "c"), 0), store
+
+
+@test
+def names_as_given_and_figures_in_digits():
+    engine, _, parse, passages, _, _, slices, _ = modules()
+    import types
+    doc = lambda title: types.SimpleNamespace(state=None, title=title, parsed=types.SimpleNamespace(title=title, h1=""))
+    text = "Sir Tom Alan Birch\nPrize in Botany 1945\nBorn: 4 May 1898"
+    assert engine._placed(doc("Sir Tom Birch – Facts - Prize.org"), text).startswith("Sir Tom Birch\n\n") and engine._placed(doc("Sir Tom Alan Birch"), text) == text
+    html = "<h1>Store pricing</h1><h2>Requests</h2><p>The free tier includes one million requests per month.</p><h2>Sample</h2><p>The price is $0.20 per one million requests and the free tier provides 1 million requests per month.</p><p>We sold 1 million shirts.</p>"
+    sl = slices.build(parse.parse(html))
+    first = next(s for s in sl if "includes one million" in s.content and s.id != "top")
+    got = passages._in_digits([(1.0, first, first.id, first.content)], sl)
+    assert len(got) == 2 and "provides 1 million requests" in got[1][3] and "shirts" not in got[1][3], got
+
+
 def main():
     with running():
         want = sys.argv[1] if len(sys.argv) > 1 else ""

@@ -386,7 +386,7 @@ def inspect(url, query, account=None):
     """The few passages of the page that answer the query, each small enough to open and cite."""
     doc = load(url, account, timeout=READ)
     with _lock:
-        role, facets = _asked.get((_norm(url), query), ((), ()))
+        role, facets, _ = _asked.get((_norm(url), query), ((), (), 0))
     picked, ranked, q = passages.pick(query, doc.slices, extra=role, title=doc.title, facets=facets)
     warns = _warnings(url, doc)
     day = dates.as_of(query)
@@ -406,7 +406,8 @@ def _placed(doc, text):
     name = doc.parsed.title or doc.parsed.h1 or doc.title or ""
     name = clip(re.sub(r"\s+[|·•–—-]\s+[^|·•–—]{2,40}$", "", name.strip()), 110)
     words = set(tokens(name))
-    if not words or name.startswith("http") or not cue_free(name) or len(words & set(tokens(text[:400]))) >= 0.75 * len(words):
+    exact = name[:1].isupper() and 2 <= len(name.split()) <= 5 and all(x[:1].isupper() for x in name.split())     # "Sir Howard Florey": a name is cited as the page gives it
+    if not words or name.startswith("http") or not cue_free(name) or (" ".join(name.split()) in " ".join(text[:400].split()) if exact else len(words & set(tokens(text[:400]))) >= 0.75 * len(words)):
         return text
     return f"{name}\n\n{text}"
 
@@ -627,15 +628,22 @@ def find(query, role=None, freshness=None, source=None, account=None, partial=No
         _own_address(cands)
     results = _rank_pages(q, who, cands, freshness, bool(source))[:ON_SITE if source else RESULTS]
     if who.name:
-        for r in results:
-            k = (_norm(r["url"]), query)
-            with _lock:
-                had = _asked.get(k, ((), ()))
-            new = (who.wants, () if source else who.facets)
-            if had[1] and had != new:                   # two readers led to one page: the same passage whoever asked last
-                new = tuple(tuple(sorted(set(a) | set(b))) for a, b in zip(had, new))
-            _remember(_asked, k, new)
+        for at, r in enumerate(results):
+            _share(_asked, (_norm(r["url"]), query), who.wants, () if source else who.facets, at)
     return {"results": results}
+
+
+def _share(store, k, wants, facets, at):
+    """Remember which reader a page was found for. When two readers are led to one page it is quoted for the one it ranks higher for;
+    at the same rank, for both, whoever asked last."""
+    with _lock:
+        had = store.get(k)
+    if had and had[1] and had[:2] != (wants, facets):
+        if had[2] < at:
+            return
+        if had[2] == at:
+            wants, facets = (tuple(sorted(set(a) | set(b))) for a, b in zip(had, (wants, facets)))
+    _remember(store, k, (wants, facets, at))
 
 
 def _own_address(cands):

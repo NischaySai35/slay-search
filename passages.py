@@ -438,6 +438,30 @@ def _row_found(q, best):
     return False
 
 
+_COUNT = {w: str(i + 1) for i, w in enumerate("one two three four five six seven eight nine ten".split())}
+_SPELLED = re.compile(r"\b(" + "|".join(_COUNT) + r") (thousand|million|billion)\b", re.I)
+
+
+def _in_digits(out, slices):
+    """A figure spelled out in the first piece ("one million requests") is followed by the page's own line that gives it in digits."""
+    said = next((u for _, u in units(out[0][3]) if _SPELLED.search(u)), "") if out else ""
+    m = _SPELLED.search(said)
+    if not m:
+        return out
+    digits = re.compile(rf"\b{_COUNT[m[1].lower()]} ?{m[2]}\b", re.I)
+    if any(digits.search(x[3]) for x in out):
+        return out
+    want, best = set(rank.Query(said[max(0, m.start() - 60):m.end() + 60]).terms), None
+    for s in slices:
+        if s.boiler or s.kind == "table" or not digits.search(s.content):
+            continue
+        for i, (_, u) in enumerate(units(s.content)):
+            v = len(want & set(tokens(u)))
+            if len(u) < 300 and digits.search(u) and v >= 4 and (not best or v > best[0]):
+                best = (v, s, f"{s.id}~{i}-{i}")
+    return out[:1] + [(out[0][0], best[1], best[2], find([best[1]], best[2])[1])] + out[1:] if best else out
+
+
 def _price_of_one(q, out, shown, w):
     """For "cost per secret", the line that states the price of one comes first."""
     each = _each(q)
@@ -464,7 +488,7 @@ def pick(query, slices, keep=KEEP, extra=(), title="", facets=()):
         if got:
             q = rank.Query(query)
             q.concerns = n
-            got = _price_of_one(q, got, slices, {})
+            got = _in_digits(_price_of_one(q, got, slices, {}), slices)
             return _together(got, slices) if keep > 2 else got, [(0.4 + 0.3 * n + 0.3 * min(1.5, got[0][0]), got[0][1], got[0][3])], q
     q = rank.focus(query)
     for t in extra:                                     # what this reader cares about, when the question does not say
