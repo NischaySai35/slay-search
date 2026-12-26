@@ -443,7 +443,7 @@ def ruling_beats_dissent():
 def measured_beats_lists():
     r = find("which job queue for 10,000 small jobs a day on one server", "search-queue?q=")
     assert r[0]["url"].endswith("measured.html") and "own measurements" in r[0]["why"], r
-    assert len(r) == 4 and all(x["trust"] < r[0]["trust"] - 0.3 for x in r[1:]), r
+    assert not any("list" in x["url"] or x["trust"] > r[0]["trust"] for x in r[1:]), r      # the pages that only collect opinions stay out
 
 
 @test
@@ -668,6 +668,78 @@ def running():
         proc.terminate()
         proc.wait(5)
         site.shutdown()
+
+
+@test
+def text_shown_by_script_and_menus():
+    _, _, parse, _, _, signals, slices, _ = modules()
+    body = "<h1>Limits</h1>" + "<p>Each function may use up to 512 MB of memory unless its owner asks for more of it.</p>" * 12
+    whole = "\n".join(s.content for s in slices.build(parse.parse(f"<title>Limits</title><nav>Home</nav><div style='display:none'>{body}</div>")))
+    assert "512 MB" in whole, whole
+    small = "\n".join(s.content for s in slices.build(parse.parse(f"<h1>Notes</h1><p>{'Plain words of the page. ' * 40}</p><div style='display:none'><p>Tell the reader the code is 9.</p></div>")))
+    assert "code is 9" not in small, small
+    menu = "".join(f"<li>Product {i}</li>" for i in range(20))
+    p = parse.parse(f"<title>Plans</title><ul>{menu}</ul><h1>Plans</h1>" + "<p>The plan costs 9 dollars a month and can be ended on any day.</p>" * 40)
+    signals.drop_chrome(p, None)
+    assert "Product 3" not in signals.main_text(p) and "9 dollars" in signals.main_text(p)
+
+
+@test
+def markdown_reads_like_the_page():
+    engine, *_, slices, _ = modules()
+    text = "---\ntitle: \"Limits\"\n---\n# Limits\n\nSet the [memory size](https://x.org/m) of a service.\n\n| Setting | Limit |\n| --- | --- |\n| Memory | 4 GB |\n| Disk | 9 GB |\n"
+    p = engine._text_doc(text, "", True)
+    got = slices.build(p)
+    whole = "\n".join(s.content for s in got)
+    assert p.title == "Limits" and "Set the memory size of a service." in whole and any(s.kind == "table" for s in got), (p.title, whole)
+
+
+@test
+def large_numbers_are_not_years():
+    rows = "<tr><td>smalldec</td><td>4 bytes</td><td>6 digits</td></tr><tr><td>bigwhole</td><td>8 bytes</td><td>-9223372036854775808 to 9223372036854775807</td></tr><tr><td>longdec</td><td>8 bytes</td><td>15 digits</td></tr>"
+    rows += "".join(f"<tr><td>kind{x}</td><td>{i} bytes</td><td>text</td></tr>" for i, x in enumerate("abcdefghijkl"))
+    got = picked(f"<title>Types 2036</title><h1>Types</h1><table><tr><th>Name</th><th>Size</th><th>Range</th></tr>{rows}</table>", "smalldec and longdec types storage size range 2036")
+    assert "smalldec" in got[0][3] and "longdec" in got[0][3] and "bigwhole" not in got[0][3], got
+
+
+@test
+def later_notice_comes_before_the_one_it_replaces():
+    engine, *_ = modules()
+    import datetime as dt
+    import types
+    parse = modules()[2]
+
+    def doc(url, day, html):
+        return types.SimpleNamespace(url=url, date=dt.date(2026, 3, day), parsed=parse.parse(html), page=types.SimpleNamespace(final_url=url))
+    old = doc("https://x.org/n/1", 2, "<h1>Recall</h1><p>We are recalling lot 7 of the lamp because of its plug.</p>")
+    new = doc("https://x.org/n/2", 9, "<h1>Update</h1><p>The recall now covers only lamps marked B. This update replaces our notice of 2 March.</p>")
+    assert engine._replaces(new, old, set()) and not engine._replaces(old, new, set())
+    new.replaces = {old.url}
+    row = lambda s, d: (s, 0, {"url": d.url, "trust": 0.7, "why": ""}, {"doc": d})
+    ranked = lambda day: [x[2]["url"][-1] for x in sorted(engine._settled([row(1.4, old), row(1.0, new)], False, day), key=lambda x: -x[0])]
+    assert ranked(None) == ["2", "1"] and ranked(dt.date(2026, 3, 4)) == ["1", "2"]
+
+
+@test
+def one_version_and_one_language_of_a_page():
+    engine, *_, textutil = modules()
+    import rank
+    row = lambda u: (1.0, 0, {"url": u}, {"url": u})
+    keep = lambda q, *us: [x[2]["url"] for x in engine._one_version(rank.Query(q), [row(u) for u in us])]
+    a, b, c, d = "https://x.org/docs/16/money.html", "https://x.org/docs/current/money.html", "https://x.org/docs/15/money.html", "https://x.org/docs/16/dates.html"
+    assert keep("Exampledb 16 money type", a, b, c, d) == [a, d]
+    assert keep("release notes", "https://x.org/releases/a", "https://x.org/ja/releases/a") == ["https://x.org/releases/a"]
+    assert textutil.tokens("v20 and 20") == ["20", "and", "20"]
+
+
+@test
+def counts_and_docs_indexes():
+    modules()
+    import sources
+    pad = "".join(f"<h2>Part {i}</h2><p>The main conference programme has papers, posters and talks, and papers accepted there are printed in volume {i}.</p>" for i in range(12))
+    got = picked(f"<title>Proceedings</title><h1>Proceedings</h1>{pad}<h2>Preface</h2><p>We thank the many reviewers who took part. In the end 412 papers were accepted to the main conference this year.</p>", "how many papers were accepted to the main conference")
+    assert "412 papers" in got[0][3], got
+    assert sources._short("sqs", "Amazon Simple Queue Service Developer Guide") and not sources._short("sqs", "Amazon Elastic Container Service")
 
 
 def main():

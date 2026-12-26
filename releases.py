@@ -53,8 +53,11 @@ def _python():
 
 
 def _rust():
-    return _rows("https://doc.rust-lang.org/stable/releases.html", r"Version (?P<v>1\.\d+)\.0 \((?P<d>[\d-]+)\)",
-                 lambda v, d: f"https://blog.rust-lang.org/{d:%Y/%m/%d}/Rust-{v[0]}.{v[1]}.0/")
+    posts = _POOL.submit(_get, "https://blog.rust-lang.org/releases/")
+    def post(v, d):                                     # the blog's own link for that day: the first ones are named otherwise
+        m = re.search(rf"href=\"?(?:https://blog\.rust-lang\.org)?(/{d:%Y/%m/%d}/Rust-[\d.]+?(?:\.html|/)?)[\"\s>]", posts.result())
+        return urllib.parse.urljoin("https://blog.rust-lang.org/", m[1] if m else f"/{d:%Y/%m/%d}/Rust-{v[0]}.{v[1]}.0/")
+    return _rows("https://doc.rust-lang.org/stable/releases.html", r"Version (?P<v>1\.\d+)\.0 \((?P<d>[\d-]+)\)", post)
 
 
 def _postgres():
@@ -67,7 +70,7 @@ def _node():
     for x in json.loads(_get("https://nodejs.org/dist/index.json") or "[]"):
         v = re.fullmatch(r"v(\d+)\.0\.0", x["version"])
         if v:
-            out[(int(v[1]),)] = (dt.date.fromisoformat(x["date"]), f"https://nodejs.org/en/blog/release/v{v[1]}.0.0")
+            out[(int(v[1]),)] = (dt.date.fromisoformat(x["date"]), "https://nodejs.org/en/about/previous-releases")
     return out
 
 
@@ -105,7 +108,8 @@ _EARLIER = re.compile(r"\b(?:previous|prior|preceding|earlier|second|penultimate
 
 
 def candidates(query):
-    if not (_WHEN.search(query) and (_ASKS.search(query) or re.search(r"[A-Za-z] v?\d+\.\d+\b(?!\.\d)", query))) or re.search(r"\b(?:PEP|proposal)\b", query, re.I):
+    whole = re.search(r"\breleas|\bannounc|\bshipped\b", query, re.I) and re.search(r"(?i:[a-z]) v?(\d{1,2})\b(?!\.\d|(?i: (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)))", query)
+    if not (_WHEN.search(query) and (_ASKS.search(query) or whole or re.search(r"[A-Za-z] v?\d+\.\d+\b(?!\.\d)", query))) or re.search(r"\b(?:PEP|proposal)\b", query, re.I):
         return []
     for pat, name, load, lts, index in _PROJECTS:
         if not re.search(rf"\b(?:{pat})\b", query, re.I):
@@ -117,7 +121,9 @@ def candidates(query):
         vs = sorted((v for v, (d, _) in rows.items() if d <= day), reverse=True)
         if lts and re.search(r"\blts\b|long[- ]term", query, re.I):
             vs = [v for v in vs if lts(v)]
-        named = [v for v in vs if len(v) > 1 and re.search(rf"\b{v[0]}\.{v[1]}\b", query)] if not re.search(r"newest|latest|recent", query, re.I) else []
+        named = [v for v in vs if (re.search(rf"\b{v[0]}\.{v[1]}\b", query) if len(v) > 1 else whole and int(whole[1]) == v[0])] if not re.search(r"newest|latest|recent", query, re.I) else []
+        if not named and not _ASKS.search(query) and re.search(r"[A-Za-z] v?\d+\b", query):
+            return []                                   # a version this index does not list: say nothing rather than name another
         both = re.search(r"\btwo\b|\bboth\b|\band the (?:one|previous|prior|preceding|earlier)\b", query, re.I)
         pick = named or (vs[1:2] if _EARLIER.search(query) and not both else vs[:2] if both else vs[:1])
         out = []
@@ -125,7 +131,7 @@ def candidates(query):
             d, u = rows[v]
             n = ".".join(map(str, v))
             out.append({**cand(u, f"{name} {n} release", f"{name} {n} was first released on {d.isoformat()}.", d.isoformat(), "primary"), "sure": 1 - 0.1 * i})
-        return out + ([{**cand(index, f"{name} releases", "", via="primary"), "sure": 0.6}] if out else [])
+        return out + ([{**cand(index, f"{name} releases", "", via="primary"), "sure": 0.6}] if out and index != out[0]["url"] else [])
     return []
 
 

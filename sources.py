@@ -220,7 +220,7 @@ _INDEX = [
     (r"cloudflare", ["https://developers.cloudflare.com/{p}/llms.txt", "https://developers.cloudflare.com/llms.txt"]),
     (r"aws|amazon web services|(?-i:Amazon(?= [A-Z]))", ["https://aws.amazon.com/{p}/pricing/", "https://docs.aws.amazon.com/llms.txt"]),
     (r"google cloud|gcp", ["https://cloud.google.com/{p}/pricing", "https://docs.cloud.google.com/{p}/docs", "https://docs.cloud.google.com/{p}/docs/resources"]),
-    (r"azure", ["https://azure.microsoft.com/en-us/pricing/details/{p}/", "https://learn.microsoft.com/en-us/azure/{p}/"]),
+    (r"azure", ["https://azure.microsoft.com/en-us/pricing/details/{p}/", "https://learn.microsoft.com/en-us/azure/{p}/toc.json", "https://learn.microsoft.com/en-us/azure/azure-{p}/toc.json", "https://learn.microsoft.com/en-us/azure/storage/{p}s/toc.json", "https://learn.microsoft.com/en-us/azure/{p}/"]),
     (r"vercel", ["https://vercel.com/llms.txt"]), (r"stripe", ["https://docs.stripe.com/llms.txt"]),
     (r"supabase", ["https://supabase.com/llms.txt"]), (r"netlify", ["https://docs.netlify.com/llms.txt"]),
     (r"anthropic|claude", ["https://platform.claude.com/llms.txt"]), (r"openai", ["https://platform.openai.com/llms.txt"]),
@@ -254,6 +254,17 @@ def _links_of(url):
     page = fetch.get(url, timeout=5)
     if page.status != 200:
         return []
+    if url.endswith("/toc.json"):
+        out, todo = [], [json.loads(page.text)]
+        while todo:
+            x = todo.pop()
+            if isinstance(x, list):
+                todo += x[::-1]
+            elif isinstance(x, dict):
+                if x.get("href") and x.get("toc_title"):
+                    out.append((urllib.parse.urljoin(url, x["href"]), x["toc_title"]))
+                todo += [x.get("children") or [], x.get("items") or []]
+        return [(u, t) for u, t in out if u.startswith(url[:-8]) and "?" not in u]      # this product's own pages
     if url.endswith(".txt") or page.ctype.startswith("text/plain"):
         got = re.findall(r"\[([^\]]+)\]\((https?://[^)\s]+)\)(?::\s*([^\n]*))?", page.text)
         out = [(u, t + (" - " + d[:160] if d else "")) for t, u, d in got]
@@ -273,6 +284,14 @@ def _human(u):
     if "docs.aws.amazon.com" in u:
         return re.sub(r"\.md$", ".html", u)
     return re.sub(r"(?:/index)?\.md$", "/", u)
+
+
+def _short(p, title):
+    """"sqs" is what "Amazon Simple Queue Service Developer Guide" spells out."""
+    return len(p) >= 3 and p.upper() in "".join(re.findall(r"\b[A-Z]", title))
+
+
+_OCCASION = set(tokens("launch production review readiness evaluation assessment check audit"))
 
 
 def docs(query, who=None):
@@ -296,15 +315,17 @@ def docs(query, who=None):
                             .replace("{n}", nobel.group(1).lower() if nobel else ""))
     if not jobs:
         return []
-    jobs = list(dict.fromkeys(jobs))[:8]
+    jobs = list(dict.fromkeys(jobs))[:10]
     want = query_terms(query)
     role = who.terms if who else set()
+    if role:                                            # "launch review" is why the reader asks, not what the page is about
+        want = [w for w in want if w not in _OCCASION] or want
     listed = dict(zip(jobs, search.gather([(_links_of, u) for u in jobs], 5)))
     nested = []
     for u, links in listed.items():                     # an index of indexes: open the ones the query names
-        subs = [(len(set(want) & set(tokens(t.split(" - ")[0]))) + 4 * bool(scope & set(urllib.parse.urlsplit(l).path.lower().split("/"))) + ("guide" in t.lower() or "/dg/" in l), l) for l, t in links if l.endswith("llms.txt")]
+        subs = [(len(set(want) & set(tokens(t.split(" - ")[0]))) + 4 * bool(scope & set(urllib.parse.urlsplit(l).path.lower().split("/")) or any(_short(p, t.split(" - ")[0]) for p in scope)) + ("guide" in t.lower() or "/dg/" in l), l) for l, t in links if l.endswith("llms.txt")]
         nested += [l for n, l in sorted(subs, reverse=True)[:2] if n >= 1]
-    pages = [u for u in jobs if not u.endswith(".txt") and listed.get(u)]
+    pages = [u for u in jobs if not u.endswith((".txt", ".json")) and listed.get(u)]
     if nested:
         extra = [u for u in dict.fromkeys(nested) if u not in listed][:3]
         listed.update(zip(extra, search.gather([(_links_of, u) for u in extra], 4)))
@@ -331,10 +352,10 @@ def docs(query, who=None):
                     bag[l] = (t, bag[l][1] | set(tokens(t)))
                 continue
             words = set(tokens(t + " " + urllib.parse.urlsplit(l).path))
-            if scope and not l.endswith("llms.txt") and not scope & set(urllib.parse.urlsplit(l).path.lower().split("/")) \
+            if scope and not l.endswith("llms.txt") and not src.endswith("/toc.json") and not scope & set(urllib.parse.urlsplit(l).path.lower().split("/")) \
                     and not {stem(p) for p in scope} & set(tokens(t)):
                 continue                            # another product of the same vendor
-            if not scope and src in roots and topic and not topic & words:
+            if not scope and src in roots and topic and not (topic - _OCCASION or role or topic) & words:
                 continue                            # a vendor-wide index: the page must name the topic
             bag[l] = (t, set(tokens(t + " " + re.sub(r"[/_.-]", " ", urllib.parse.urlsplit(l).path))))
     for t in set(want) | role:

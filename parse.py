@@ -471,6 +471,7 @@ class _Walk:
             self.p.blocks.append(Block(self.type, t, anchor=self.anchor, **self.ctx))
 
     def run(self, root):
+        self.size = len(root.text())
         self.walk(root, Style())
         self.flush()
 
@@ -516,6 +517,8 @@ class _Walk:
             if len(a.get(k, "")) > 25:
                 self.p.attr_text.append((k + " attribute", a[k]))
         st = style_of(n, self.sheet, up)
+        if st.why == "display:none" and not st.stealth and next(n.iter("h1"), None) and len(n.text()) > max(400, 0.5 * self.size):
+            st = Style(st.fg, st.bg, None, False)    # the page's own heading and most of its text: a script shows it, nobody is hiding it
         if st.why:
             return self.hide(st.why, n, st.stealth)
         if tag == "br":

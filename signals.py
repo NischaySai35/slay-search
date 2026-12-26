@@ -175,7 +175,7 @@ _MISSING = re.compile(r"\b(?:404|page not found|not found|(?:page|post|thread|ar
 _LOGIN_URL = re.compile(r"/(?:log[-_]?in|sign[-_]?in|auth|sso|account/login|session/new)\b|[?&](?:next|return_?to|redirect)=", re.I)
 
 
-_CHROME = re.compile(r"(?:sign|log)(?:ed)? ?(?:in|out|up)(?: as .{1,60})?|register|create (?:an )?account|my account|menu|search|share|print|back to top|go to the top of the page|skip to (?:main )?content", re.I)
+_CHROME = re.compile(r"(?:sign|log)(?:ed)? ?(?:in|out|up)(?: as .{1,60})?|register|create (?:an )?account|my account|menu|search|share|print|back to top|go to the top of the page|skip to (?:main )?content|view (?:a |this page (?:as|in) )?markdown(?: version(?: of this page)?)?|copy (?:page|link)|edit this page|on this page|was this (?:page )?helpful\??", re.I)
 _NONE = re.compile(r"(?:0|no|zero) (?:repl(?:y|ies)|comments?|answers?|posts?|results?|messages?)\b.{0,20}", re.I)
 
 
@@ -186,6 +186,12 @@ def drop_chrome(p, state):
         t = b.text.strip().rstrip(".") if b.type in ("para", "li", "heading") else ""
         if t and (len(t) < 90 and _CHROME.fullmatch(t) and b.type != "heading" or state == "login" and _NONE.fullmatch(t)):
             b.boiler = True
+    at = next((i for i, b in enumerate(p.blocks) if b.type == "heading" and b.level == 1), 0)
+    over = [b for b in p.blocks[:at] if not b.boiler and not (b.ugc or b.quote)]
+    below = sum(len(b.text) for b in p.blocks[at:] if not b.boiler)
+    if len(over) >= 10 and sum(b.type == "li" or len(b.text) < 80 for b in over) >= 0.8 * len(over) and below > 1500:
+        for b in over:                              # a long run of short lines above the page's own heading is its menu
+            b.boiler = not (b.type == "table" or re.search(r"\b(?:19|20)\d\d\b", b.text) and len(b.text) < 40)
 
 
 def main_text(p):

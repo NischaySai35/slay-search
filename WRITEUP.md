@@ -57,7 +57,7 @@ It is about 3,700 lines of Python with no dependencies. Run `python3 server.py -
 | Check | Result (26 December 2026) |
 | --- | --- |
 | Benchmark script, local check mode (`bash run-benchmark.sh`) | Passed |
-| `python3 tests/run_tests.py` | 35 of 35 passed. Covers all six blockers, bad input, slow sites, 20 calls at once, failing search engines and errors in the middle of a search |
+| `python3 tests/run_tests.py` | 41 of 41 passed. Covers all six blockers, bad input, slow sites, 20 calls at once, failing search engines and errors in the middle of a search |
 | `bash demo.sh` | 6 of 6 scenes as expected |
 | False alarms | No injection warning on 16 real pages, among them OWASP's pages on prompt injection and RFC 9110 |
 | Speed | `/find` usually 1 to 6 s, `/inspect` mostly under 1 s. With 12 calls at once the median is about 4 s, and `/find` always answers by about 12 s (limit 20 s) |

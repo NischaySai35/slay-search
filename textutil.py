@@ -37,14 +37,17 @@ def stem(w):
     return w
 
 
+_V = re.compile(r"\b[vV](?=\d+(?:\.\d+)*\b)")                 # "v20" and "20" name the same version
+
+
 def tokens(text):
-    return [stem(w) for w in _WORD.findall(text)]
+    return [stem(w) for w in _WORD.findall(_V.sub("", text))]
 
 
 def query_terms(text):
     """Distinct content stems in order; falls back to every word for all-stopword queries."""
     seen, out = set(), []
-    words = _WORD.findall(text)
+    words = _WORD.findall(_V.sub("", text))
     for w in words:
         s = stem(w)
         if w.lower() in STOP or s in seen or (len(s) < 2 and not s.isdigit()):

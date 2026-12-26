@@ -37,7 +37,16 @@ _FACETS = [
     (r"engineer|develop|programmer|devops|sre\b|architect|cto|technical|platform",
      [r"\bmemory\b.{0,120}\b\d[\d,.]*\s?(?:[KMGT]i?B|gibibytes?)\b|\bmemory\b[^\n]*\|\s*\d+",
       r"\bCPU(?: time)?\b.{0,60}\b\d[\d,.]*\s?(?:ms|s|min|sec\w*|minutes?|vCPUs?)\b|\bvCPUs?\b[^\n]*\|\s*\d+",
+      r"\b\d+ ?vCPUs?\b[^\n]{0,40}\b\d[\d,.]* ?(?:[KMGT]i?B)\b",
       r"\b(?:timeout|duration|time limit)\b.{0,80}\b\d[\d,.]*\s?(?:ms|s|min|sec\w*|minutes?|hours?)\b"]),
+]
+# Tried when a product page says little on those: a database or a queue has other limits than a function runtime.
+_MORE = [
+    (_FACETS[0][0], [r"[$€£]\s?\d[\d.,]*\s*(?:/|per\b|a\b|each\b)", r"\byou (?:only )?pay (?:only )?for\b|\b(?:billed|charged|pricing is (?:based|calculated))\b", r"\bdiscounts?\b.{0,60}\d+ ?%|\bup to (?:a )?\d+ ?%"]),
+    (_FACETS[1][0], [r"\bencrypt(?:s|ed|ion)\b.{0,80}\b(?:at rest|in transit|by default|AES|TLS)\b", r"\b(?:SOC ?[123]|ISO(?:/IEC)? ?27\d\d\d|HIPAA|PCI|FedRAMP|GDPR)\b",
+                     r"\b(?:role-based|least[- ]privilege|multi-factor|two-factor|access control|audit logs?)\b"]),
+    (_FACETS[2][0], [r"\b(?:maximum|max\.?|up to|at most|limited to|limit (?:of|is)|quota of|no (?:more|larger) than|cannot exceed|must not exceed)\b[^.|]{0,80}\b\d[\d,.]*",
+                     r"\b(?:size|length|rate|throughput|connections?|requests?)\b[^.\n]{0,80}\b\d[\d,.]*\s?(?:[KMGT]i?B|bytes|per second|/s|characters)\b"]),
 ]
 _GENERIC = set("""coordinator planner manager officer official officials lead leader head director large small setting set up team member
 person specialist senior junior chief staff worker owner running organizer organiser responsible someone professional expert user role
@@ -60,7 +69,7 @@ class Role:
             self.asks.insert(0, " ".join(words[:4]))
         self.wants = tuple(dict.fromkeys([stem(w) for i in hits[:1] for w in i[2].split()] or sorted(self.own)))[:16]
         self.terms |= self.own
-        self.facets = next((tuple(f) for p, f in _FACETS if re.search(r"\b(?:" + p + ")", self.name, re.I)), ())
+        self.facets = next((tuple(f) + ("",) + tuple(m[1]) for (p, f), m in zip(_FACETS, _MORE) if re.search(r"\b(?:" + p + ")", self.name, re.I)), ())
 
     def fit(self, title, url, text_tokens):
         """0..1: how much a page is about this reader's concern; title and URL count most."""

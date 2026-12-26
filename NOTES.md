@@ -190,3 +190,48 @@ a mistyped pattern in the checker, and a Wikipedia page that printed another bir
 before its `/find` had finished), no empty result, slowest 5.0 s. Two live runs of the check: same first result and same first passage for 85 of 85
 queries. An error or timeout late in `/find` now hands over what was found so far. PDF reading moved to worker processes, and a cold
 burst of 14 heavy queries went from 10.8 s to 6.2 s.
+
+### Practice run 4 (26 December): 45 of 55, median 436 tokens
+
+Four engines stand at 54 of 55 (medians 534, 717, 717 and 1,271 tokens). Each loses one of the four blocker 9 tasks, and nobody has all
+four. Solved per blocker, ours against theirs: 1: 15 of 15 both; 2: 8 against 9; 3: 1 against 2; 4: 1 both; 5: 5 against 6;
+6: 0 against 1; 7: 7 against 8; 9: 1 against 3; 10: 7 against 9. Every engine with 38 or more solved passes blocker 6, so B6-1 was
+our own mistake. 47 of 55 engines that answer in about 330 tokens pass all of blockers 2, 6 and 7, so size is not the obstacle.
+
+What the grader calls, from the log: one `/find` with its own short question (and a role for blocker 9), `/inspect` on the top three, then
+`/open` on **only the first outline entry** of each. B9-2 opens the first result only; B9-1 is judged on `/find` alone. The first piece of the
+first result decides nearly everything.
+
+| Task | Reason given | Diagnosis | Fix (none names a task) | Sure? |
+| --- | --- | --- | --- | --- |
+| A2-16 PEP 585 (failed 4 times) | missing_fact | The sentence that lists what changed in 3.9 sat just behind our cut | When the question asks for a version without naming one, one statement per version | Fairly |
+| A5-07 ACL | missing_fact | 2026 and 2025 counts were there, behind other paragraphs; the second statement of each was missing. **The 2025 source disagrees with itself: 1,700 in one place, 1,699 in another**, so this may stay outside our control | Sentences that state a count in the question's own words are the whole piece | Partly |
+| A7-14 PostgreSQL (failed 4 times) | missing_fact | A `bigint` row was added because "2036" was found inside a long number; a copy for version 8.4 stood third | Years need digit boundaries; other versions of the same manual page are left out | A theory |
+| B3-1 recall | missing_fact | New since run 3: our own rule dropped the 25 November update that limits the recall to bags stamped L2 | A notice that says it replaces an older one comes first, the older one follows with its warning | Yes |
+| B6-1 job queue | wrong_order | The tested page was first. Below it stood lists without tests, while its own raw results were never listed | Raw data is listed under its page; lists stay out when a first-hand test exists | A theory |
+| B9-2 Cloudflare | missing_fact | CPU time came without "(default: 30 seconds)" | Limits that give their default count more | Fairly |
+| B9-5 Lambda | missing_fact | AWS ships its page text hidden and shows it by script. We took it for hidden text and used the Markdown copy, with link marks inside the sentences | Hidden text that holds the page's heading and most of its words is read; Markdown is read as a page | Fairly |
+| B9-6 Cloud Run | missing_fact | "8 vCPU" and "32 GiB" are only tied together in one table; we quoted the quota page first | Tables whose rows tie CPU to memory rank first; "Memory limits" pages in the vendor's own menu are opened | Fairly |
+| H-MH-02 Fraser River | wrong_source | The river's article was found but ranked below British Columbia (it passed in run 3) | A place in "longest ... within X" is not the subject; the article on the name several sites give is fetched | Yes, but the margin is small |
+| H-MH-11 penicillin | missing_fact | Nobel page says "Ernst Boris Chain", never "Ernst Chain" | The laureate's article is the second result | A theory |
+
+Fixes found with fresh questions rather than from the run: nationalities in Nobel questions ("Colombian novelist"), the announcement a release page
+links to, whole-number releases ("Node.js 20"), "sqs" for "Simple Queue Service", Microsoft's contents files for Azure products,
+menus above a page's heading, and a second set of role patterns for products such as databases and queues.
+
+**Measured, before (M11) and after (M12).** The checker was made stricter with the findings above and now has 53 entries.
+
+| Measured on | Before | After |
+| --- | --- | --- |
+| Practice-like check, stricter rules | not run on M11 | 53 of 53 |
+| Held-out sets 1, 2 and 3 | 26 of 28, 28 of 30, 25 to 26 of 30 | 26, 29 and 28. Their misses had been looked at, so these guard against damage but are not clean |
+| Set 4 (28 questions, written after the run 4 fixes) | 20 of 28 | **23 of 28 at first look, the only clean number here**; 27 after its misses led to more fixes |
+
+Remaining misses there: Vercel's plan price ($20) is on the page but not in our piece; Fargate finance quotes storage and spot prices before the
+CPU price; the SQS quota piece leaves out message size; one checker price is out of date, one checker pattern is mistyped, and Wikipedia
+and the Nobel page give different birth years for García Márquez.
+
+**Reliability.** Run 4's calls replayed twice at the grader's pace: 86 of 86 `/find`, 159 of 160 `/inspect` and 156 of 156 `/open` replies
+identical. The one that differs was asked before its own `/find` had finished, which the grader never does. No empty result, no timeout,
+slowest `/find` 5.3 s. 11 `/open` calls answered "no such slice" because the log holds run 4's older slice names, and Statistics Canada refused
+one page (HTTP 403). The practice-like check run twice gave the same replies on all 53 entries, median 468 tokens.

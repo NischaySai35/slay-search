@@ -98,7 +98,7 @@ def _context(rows):
         cells = [c for c in _cells(r) if c]
         if cells and any(_PLAIN.match(c) and not re.fullmatch(r"(?:19|20)\d\d", c) for c in cells[1:]):
             break
-        if len(cells) > 1 and any(re.search(r"(?:19|20)\d\d", c) for c in cells):
+        if len(cells) > 1 and any(re.search(r"(?<![\d.,])(?:19|20)\d\d(?!\d)", c) for c in cells):
             out.append(i)
     return out
 
@@ -292,7 +292,7 @@ _UNIT = re.compile(r"[$€£]\s?\d|\d[\d,.]*\s?(?:[KMGT]i?B?\b|ms\b|s\b|min\w*|s
 
 def _firm(text):
     """0..2: whether a statement gives a figure, and says what it applies to."""
-    return bool(re.search(r"\d", text)) + bool(re.search(r"\benforced\b|\beach\b.{0,60}\bother\b|\bto (?:en|de)crypt\b|\bencrypts?\b|\b(?:requests?|invocations?|operations)\b|\bincluded\b.*\badditional\b", text, re.I))
+    return bool(re.search(r"\d", text)) + bool(re.search(r"\d.*\bdefault\b|\bdefault\b.*\d", text, re.I)) + bool(re.search(r"\benforced\b|\beach\b.{0,60}\bother\b|\bto (?:en|de)crypt\b|\bencrypts?\b|\b(?:requests?|invocations?|operations)\b|\bincluded\b.*\badditional\b", text, re.I))
 
 
 def _concerns(query, slices, facets, title):
@@ -300,8 +300,12 @@ def _concerns(query, slices, facets, title):
     dull = set(tokens(title))
     own = set(rank.Query(query).terms) & dull            # the product itself
     asked = set(rank.Query(query).terms) - dull
-    n, found = len(slices) or 1, []
+    n, found, n_first = len(slices) or 1, [], 0
+    first = facets.index("") if "" in facets else len(facets)
     for f, pat in enumerate(facets):
+        if not pat or f > first and (n_first >= 2 or len(found) >= 3):
+            n_first = len(found)
+            continue
         test, hits = re.compile(pat, re.I), []
         for pos, s in enumerate(slices):
             if s.boiler or s.id.startswith(("hidden-", "links")) or re.search(r"\bexamples?\b|\bchangelog\b", s.title, re.I):
@@ -312,8 +316,12 @@ def _concerns(query, slices, facets, title):
                 rows = table_parts(s.content)[2]
                 label = [i for i, r in enumerate(rows) if test.search(r)]
                 if label:
-                    at = max(label, key=lambda i: (_firm(rows[i]), -i))
+                    about = lambda i: test.search(rows[i]).start() <= rows[i].find("|", 2)      # the row on this, not one that mentions it
+                    at = max(label, key=lambda i: (about(i), _firm(rows[i]), -i))
+                    label.sort(key=lambda i: (not about(i), i))
                     few = sorted({at, *label[:2]}) if len(rows[at]) < 300 else [at]        # a price list is read by its first lines
+                    if len(rows) <= 8 and len(label) == len(rows) and len(s.content) < 500:
+                        few = range(len(rows))          # a small table on just this: its largest row matters as much as its first
                     hits.append((base + 0.1 + 0.25 * _firm(rows[at]) - 0.3 * (not _UNIT.search(rows[at]) and bool(re.search(r"\|\s*\d+\s*\|", rows[at]))), s, "r" + ".".join(map(str, few)), rows[at]))
                 continue
             us = units(s.content)
@@ -326,14 +334,14 @@ def _concerns(query, slices, facets, title):
                     a, b = (a + 1, b) if a < i else (a, b - 1)
                 while b + 1 < len(us) and us[b + 1][1].startswith("- ") and sum(len(x) for _, x in us[a:b + 2]) < 520:
                     b += 1                              # the rest of a short list belongs with it
-                hits.append((base + 0.25 * firm + 0.2 * bool(own & set(tokens(u))) + 0.3 * (len(asked & set(tokens(" ".join(x for _, x in us[max(0, i - 5):i + 1])))) > 0), s, f"{a}-{b}", u))
+                hits.append((base + (0.25 if f < first else 0.1) * firm + 0.2 * bool(own & set(tokens(u))) + 0.3 * (len(asked & set(tokens(" ".join(x for _, x in us[max(0, i - 5):i + 1])))) > 0), s, f"{a}-{b}", u))
         if hits:
             found.append((f, max(hits, key=lambda h: h[0])))
-    out = []
+    out, plain = [], sum(not _UNIT.search(x) and bool(re.search(r"\|\s*\d+\s*\|", x)) for _, (*_, x) in found)     # "| 32 |": of what?
     for f, (v, s, part, _) in found:
         same = next((k for k, x in enumerate(out) if x[1] is s and part[0] == "r" and "~r" in x[2]), None)
         if same is not None:                            # another row of a table already chosen
-            rows = sorted({int(i) for i in (out[same][2].split("~r")[1] + "." + part[1:]).split(".")})[:6]
+            rows = sorted({int(i) for i in (out[same][2].split("~r")[1] + "." + part[1:]).split(".")})[:8]
             i = f"{s.id}~r{'.'.join(map(str, rows))}"
             out[same] = (out[same][0] + v, s, i, find([s], i)[1])
         elif not any(x[1] is s and x[2].endswith(part) for x in out):
@@ -341,7 +349,49 @@ def _concerns(query, slices, facets, title):
             hit = find([s], i)
             if hit and not any(hit[1] in x[3] or x[3] in hit[1] for x in out):
                 out.append((v, s, i, hit[1]))
-    return out, len(found)
+    return out, sum(1 if f < first else 0.15 for f, _ in found) - plain
+
+
+def _counted(q):
+    """A test for sentences that give the count asked for in the question's own words: "2,296 papers accepted to the Main Conference"."""
+    if not re.search(r"\b(?:how many|number of|count|total)\b|\b(?:accepted|received|sold|killed|employed|enrolled|submitted|registered)\b", q.text, re.I):
+        return None
+    content = lambda t: [x for x in tokens(t) if x not in _SMALL and not x[:1].isdigit()]
+    asked = content(q.text)
+    runs = {tuple(asked[i:i + 3]) for i in range(len(asked) - 2)}
+    def test(u):
+        """How many of the question's word triples the sentence repeats, 0 when it gives no count or only a part of one."""
+        if re.search(r"\b(?:of|among) (?:these|those|them|which)\b", u, re.I) or not re.search(r"(?<![\d.,-])(?!(?:19|20)\d\d\b)\d[\d,]*(?![\d.,]*\d|[-/%])", u):
+            return 0
+        got = content(u)
+        return sum(tuple(got[i:i + 3]) in runs for i in range(len(got) - 2))
+    return test
+
+
+_SMALL = {stem(x) for x in "a an the of to at in on for by from with and or is are was were be been as".split()}
+_SINCE = re.compile(r"\b(?:starting (?:with|in|from)|beginning (?:with|in)|since|as of|(?:new|added|introduced|available) (?:in|since|from|with)|requires?|supported (?:since|from|in))"
+                    r" (?:[A-Z][\w+#]*\s|version\s|release\s){1,3}v?(\d+(?:\.\d+)+)")
+
+
+def _versions(q, slices):
+    """[(slice, id, content)]: for "which version ...", the sentence that best states each version, in page order. At most three."""
+    best, plain = {}, rank.idf([set(tokens(s.content)) for s in slices], q.terms)
+    for n, s in enumerate(slices):
+        if s.boiler or s.kind != "section" or s.id.startswith(("top", "hidden-", "links", "timeline")):
+            continue
+        for i, (_, u) in enumerate(units(s.content)):
+            for m in _SINCE.finditer(u) if len(u) < 420 else ():
+                v = rank.coverage(q, plain, tokens(u))
+                if v > best.get(m[1], (0.12,))[0]:
+                    best[m[1]] = (v, n, i, s)
+    got = sorted(best.values(), key=lambda x: -x[0])[:3]
+    got = [x for x in got if x[0] >= 0.5 * got[0][0]]
+    out = []
+    for _, n, i, s in sorted(got, key=lambda x: (x[1], x[2])):
+        hit = find([s], f"{s.id}~{i}-{i}")
+        if hit and all(hit[1] != o[2] for o in out):
+            out.append((s, f"{s.id}~{i}-{i}", hit[1]))
+    return out
 
 
 _BACK = re.compile(r"(?:references|external links|see also|further reading|bibliography|citations|footnotes|works cited|table of contents|contents)", re.I)
@@ -439,6 +489,24 @@ def pick(query, slices, keep=KEEP, extra=(), title="", facets=()):
         hit = next((p for p in all_ if states.search(p[3]) and p[0] > 0.3 * out[0][0]), None)
         if hit:                                         # the page does state it: that comes first
             out = [hit[:4]] + out[:1]
+    count = _counted(q)
+    if count and out and not table(out[0]):
+        said = []
+        for s in shown:
+            if s.kind == "section" and not s.boiler and s.id != "top":
+                us = units(s.content)
+                for i, (_, u) in enumerate(us):
+                    j = next((j for j in (i, i + 1) if j < len(us) and len(" ".join(x for _, x in us[i:j + 1])) < 420 and count(" ".join(x for _, x in us[i:j + 1]))), None)
+                    if j is not None and not any(x is s and a <= i <= b for x, a, b in said):
+                        said.append((s, i, j))
+        if 0 < len(said) <= 6:                          # the page states it: those sentences, not the paragraphs around the topic
+            said.sort(key=lambda x: -count(find([x[0]], f"{x[0].id}~{x[1]}-{x[2]}")[1]))
+            out = [(out[0][0], s, f"{s.id}~{i}-{j}", find([s], f"{s.id}~{i}-{j}")[1]) for s, i, j in said[:3]]
+    if "version" in q.terms and not re.search(r"\d+\.\d+", query) and not (out and table(out[0])):
+        said = _versions(q, shown)
+        if len(said) >= 2:                              # one statement for each version, then whatever else was best
+            new = [(out[0][0] if out else 0.5, *x) for x in said]
+            out = new + [o for o in out if o[1].id != "top" and not any(o[1] is x[1] for x in new)][:1]
     if not out and ranked:
         s = ranked[0][1]
         us = units(s.content)

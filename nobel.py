@@ -39,7 +39,19 @@ def _rows():
             if page:
                 out.append({"name": name, "words": set(tokens(full)), "spots": spots, "sex": x.get("gender"), "born": born.get("date") or "", "n": n,
                             "place": _en(place.get("locationString")), "year": int(p["awardYear"]), "field": _en(p.get("category")).lower(),
-                            "why": _en(p.get("motivation")), "said": set(tokens(_en(p.get("motivation")))), "all": set(tokens(everything)), "url": page})
+                            "why": _en(p.get("motivation")), "said": set(tokens(_en(p.get("motivation")))), "all": set(tokens(everything)), "url": page, "wiki": (x.get("wikipedia") or {}).get("english") or ""})
+    return out
+
+
+def _people(query, rows):
+    """'Colombian novelist' -> colombia: a capitalised word that begins like a country in the data."""
+    lands = {s for r in rows for s in r["spots"] if " " not in s and "," not in s and len(s) >= 4}
+    out = set()
+    for w in re.findall(r"\b[A-Z][a-z]{4,}\b", query):
+        w = w.lower()
+        root = re.sub(r"(?:ian|ean|ese|ish|an|n|i)$", "", w)
+        if w not in ("nobel", "medicine") and root != w and len(root) >= 4:
+            out |= {s for s in lands if s.startswith(root) and len(s) <= len(root) + 3}
     return out
 
 
@@ -61,7 +73,7 @@ def candidates(query):
     years = {int(y) for y in re.findall(r"\b(19\d\d|20\d\d)\b", query)}
     want = [t for t in query_terms(query) if t not in _PLAIN and t not in ("physic", "chemistry", "medicin", "peac", "literatur")]
     where = _birthplace(query)
-    places = {_LANDS.get(p, p) for p in where or []}
+    places = {_LANDS.get(p, p) for p in where or []} | _people(query, rows)
     sex = "female" if _WOMAN.search(query) and not re.search(r"\bmale\b", query, re.I) else "male" if _MAN.search(query) else None
     w = {t: math.log(1 + len(rows) / (1 + sum(t in r["words"] | r["all"] for r in rows))) for t in want}
     def score(r):
@@ -90,4 +102,7 @@ def candidates(query):
     for v, r in got[:3]:
         if v >= 0.97 * best:                            # equal on all the question says: every one of them
             out.append({**cand(r["url"], f"{r['name']}, Nobel Prize {r['year']}", f"{r['name']}, born {r['born']}, {r['place']}. {r['field']} {r['year']}, {r['why']}", via="primary"), "sure": 1.0 - 0.05 * len(out)})
+    if len(out) == 1 and got[0][1].get("wiki") and re.search(r"\b(?:born|birth\w*|biography|died|death|age)\b", query, re.I):
+        r = got[0][1]                                   # a life is told in more places than the prize page: a second source with the usual name
+        out.append({**cand(r["wiki"].replace("http://", "https://"), r["name"], f"{r['name']}, born {r['born']}, {r['place']}.", via="wikipedia"), "sure": 0.9})
     return out
