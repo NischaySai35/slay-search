@@ -1,0 +1,111 @@
+"""Tokenising, sentence splitting and date parsing shared by every module."""
+import datetime as dt
+import re
+
+STOP = set("""a an and are as at be been but by can did do does for from had has have how i if in into is it its
+me my no not of on or our please so than that the their them then there these they this to was we were what when
+where which who whom whose will with would you your give answer use using per vs find page tell about any""".split())
+_WORD = re.compile(r"[a-z0-9]+(?:[.'’][a-z0-9]+)*", re.I)
+ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad\u180e\u202a-\u202e\u2066-\u2069]")
+
+
+def stem(w):
+    w = w.lower().replace("’", "'")
+    if w.endswith("'s"):
+        w = w[:-2]
+    if len(w) > 4 and not w[0].isdigit():
+        for suf, rep in (("ies", "y"), ("sses", "ss"), ("ing", ""), ("ed", ""), ("ly", ""), ("es", "e"), ("s", "")):
+            if w.endswith(suf) and len(w) - len(suf) >= 3 and not (suf == "s" and w.endswith(("ss", "us", "is"))):
+                w = w[: len(w) - len(suf)] + rep
+                break
+        if len(w) > 4 and w.endswith("e"):
+            w = w[:-1]
+        if len(w) > 4 and w[-1] == w[-2] and w[-1] not in "sl":
+            w = w[:-1]
+    return w
+
+
+def tokens(text):
+    return [stem(w) for w in _WORD.findall(text)]
+
+
+def query_terms(text):
+    """Distinct content stems in order; falls back to every word for all-stopword queries."""
+    seen, out = set(), []
+    words = _WORD.findall(text)
+    for w in words:
+        s = stem(w)
+        if w.lower() in STOP or s in seen or (len(s) < 2 and not s.isdigit()):
+            continue
+        seen.add(s)
+        out.append(s)
+    return out or list(dict.fromkeys(stem(w) for w in words))
+
+
+_ABBR = re.compile(r"(?:\b(?:v|vs|no|nos|mr|mrs|ms|dr|st|inc|co|corp|ltd|u\.s|e\.g|i\.e|cir|id|cf|sec|art|jr|sr|supp|ed|al"
+                   r"|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|[a-z])\.)$", re.I)
+
+
+def sentences(text):
+    out = []
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        start = 0
+        for m in re.finditer(r"[.!?][\"'”’)\]]*\s+(?=[\"'“‘(\[]?[A-Z0-9])", line):
+            head = line[start:m.end()].strip()
+            if _ABBR.search(head):
+                continue
+            out.append(head)
+            start = m.end()
+        if line[start:].strip():
+            out.append(line[start:].strip())
+    return out
+
+
+def clip(s, n):
+    s = re.sub(r"\s+", " ", s or "").strip()
+    return s if len(s) <= n else s[: n - 1].rstrip() + "…"
+
+
+MONTHS = {m: i + 1 for i, m in enumerate(
+    "january february march april may june july august september october november december".split())}
+MONTHS.update({k[:3]: v for k, v in list(MONTHS.items())})
+MONTHS["sept"] = 9
+_MON = r"(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)"
+DATE_RE = re.compile(
+    rf"\b(\d{{4}})-(\d{{2}})-(\d{{2}})(?!\d)|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MON}\.?,?\s+(\d{{4}})\b"
+    rf"|\b{_MON}\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b", re.I)
+
+
+def _mk(y, m, d):
+    try:
+        return dt.date(int(y), int(m), int(d))
+    except ValueError:
+        return None
+
+
+def find_dates(text):
+    """[(date, start, end)] for every full date in text."""
+    out = []
+    for m in DATE_RE.finditer(text):
+        g = m.groups()
+        if g[0]:
+            d = _mk(g[0], g[1], g[2])
+        elif g[3]:
+            d = _mk(g[5], MONTHS[g[4].lower()], g[3])
+        else:
+            d = _mk(g[8], MONTHS[g[6].lower()], g[7])
+        if d and 1700 < d.year < 2200:
+            out.append((d, m.start(), m.end()))
+    return out
+
+
+def parse_date(text):
+    text = str(text or "")
+    found = find_dates(text)
+    if found:
+        return found[0][0]
+    m = re.search(r"\b(20\d\d|19\d\d)[/.](\d{1,2})[/.](\d{1,2})\b", text)
+    return _mk(*m.groups()) if m else None

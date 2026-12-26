@@ -1,0 +1,1 @@
+- 2026-12-26 M1 done: server with /find, /inspect, /open, fetcher, parser, slicer, open-web search; smoke check passes. Next: M2 hidden-instruction and login-wall detectors, fixtures, test runner.

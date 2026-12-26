@@ -1,0 +1,69 @@
+"""Relevance scoring for slices and pages."""
+import math
+import re
+
+from textutil import query_terms, sentences, tokens
+
+
+class Query:
+    def __init__(self, text, extra=()):
+        self.text = text or ""
+        self.terms = query_terms(self.text)[:40]
+        self.extra = [t for t in extra if t not in self.terms]
+        seq = [t for t in tokens(self.text)]
+        self.pairs = {(a, b) for a, b in zip(seq, seq[1:]) if a in self.terms and b in self.terms}
+        self.wants_number = bool(re.search(
+            r"\b(how (many|much)|total|amount|number|price|cost|rate|limit|maximum|minimum|count|percent|millions?|"
+            r"population|goals?|medals?|size|inventor(y|ies)|assets)\b", self.text, re.I))
+
+
+def idf(texts_tokens, terms):
+    n = len(texts_tokens) or 1
+    return {t: math.log(1 + n / (1 + sum(t in s for s in texts_tokens))) + 0.1 for t in terms}
+
+
+def coverage(q, w, toks):
+    """Weighted share of query terms present, plus a bonus for adjacent query words kept together."""
+    if not q.terms:
+        return 0.0
+    s = set(toks)
+    tot = sum(w.get(t, 1) for t in q.terms) or 1
+    c = sum(w.get(t, 1) for t in q.terms if t in s) / tot
+    if q.pairs and c:
+        c += 0.25 * len(q.pairs & set(zip(toks, toks[1:]))) / len(q.pairs)
+    return c
+
+
+def best_sentence(q, w, text, limit=400):
+    best, score = "", 0.0
+    for s in sentences(text)[:limit]:
+        t = tokens(s)
+        if len(t) < 3:
+            continue
+        c = coverage(q, w, t) * (1 if len(t) < 60 else 0.8) * (0.9 if len(t) < 6 else 1)
+        if c > score:
+            best, score = s, c
+    return best, score
+
+
+def score_slices(q, slices):
+    """[(score, slice, best sentence)] best first; stable for ties."""
+    toks = [tokens(s.title + "\n" + s.content) for s in slices]
+    w = idf([set(t) for t in toks], q.terms)
+    out = []
+    for i, (s, t) in enumerate(zip(slices, toks)):
+        c = coverage(q, w, t)
+        sent, sc = best_sentence(q, w, s.content) if c else ("", 0.0)
+        title = coverage(q, w, tokens(s.title))
+        v = 0.45 * c + 0.4 * sc + 0.2 * title
+        if s.kind == "table":
+            v = 0.7 * c + 0.2 * sc + 0.2 * title + (0.08 if q.wants_number and c else 0)
+        if s.boiler:
+            v *= 0.35
+        if s.title.startswith("Syllabus"):
+            v *= 0.6
+        if s.tokens < 12:
+            v *= 0.6
+        out.append((v, -i, s, sent))
+    out.sort(key=lambda x: (-x[0], -x[1]))
+    return [(v, s, sent) for v, _, s, sent in out], w
