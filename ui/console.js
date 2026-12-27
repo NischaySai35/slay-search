@@ -21,14 +21,14 @@ function stageText(k) {
 function pipe(state) {
   $("#pipe").innerHTML = STEPS.map((k, i) => {
     const s = data && data.stages[k], done = i < state;
-    return `<li class="${done ? "done" : i === state && state >= 0 ? "busy" : ""}"><h2>${k[0].toUpperCase() + k.slice(1)}<span class="ms">${done && s ? `${s.ms}<small>ms</small>` : ""}</span></h2><p>${done ? stageText(k) : ""}</p></li>`;
+    return `<li class="${done ? "done" : i === state && state >= 0 ? "busy" : ""}"><i></i><h2>${k[0].toUpperCase() + k.slice(1)}<span class="ms">${done && s ? `${s.ms}<small>ms</small>` : ""}</span></h2><p>${done ? stageText(k) : ""}</p></li>`;
   }).join("");
 }
 
 function rankView() {
   const day = data.pages.some(p => p.holds), fit = data.role && data.pages.some(p => p.fit !== null), n = v => v ? v.toFixed(2) : "0";
   const rows = data.pages.map(p => `<tr class="${p.place === 1 ? "first" : p.place ? "" : "gone"}"><td>${p.place || "–"}</td>
-    <td class="pg"><b>${esc(p.title)}</b><span>${esc(path(p.url))}${p.date ? ", dated " + p.date : ""}</span><span class="why">${esc(p.out || p.why)}</span></td>
+    <td class="pg"><b>${esc(p.title)}${p.place === 1 ? `<em class="sel">Selected</em>` : ""}</b><span>${esc(path(p.url))}${p.date ? ", dated " + p.date : ""}</span><span class="why">${esc(p.out || p.why)}</span></td>
     <td class="n">${p.score.toFixed(2)}</td><td class="n">${p.trust.toFixed(2)}</td><td class="n">${n(p.first_hand)}</td><td class="n">${n(p.spam)}</td><td class="n">${p.copies || 0}</td>
     ${day ? `<td>${esc(p.holds || "no date given")}</td>` : ""}${fit ? `<td class="n">${p.fit === null ? "" : p.fit.toFixed(2)}</td>` : ""}</tr>`).join("");
   const warns = data.warnings.map(w => `<div class="warn"><b>${WARN[w.code] || esc(w.code)}</b><p>${esc(nice(w.detail))}</p><span>${esc(w.code)}, ${esc(path(w.url))}</span></div>`);
@@ -61,7 +61,7 @@ function compareView() {
 }
 
 function color(o) {
-  return esc(nice(JSON.stringify(o, null, 2))).replace(/(&quot;(?:(?!&quot;).)*&quot;)(\s*:)?|\b(-?\d+(?:\.\d+)?|true|false|null)\b/g, (m, s, c, d) => s ? (c ? `<span class="k">${s}</span>${c}` : `<span class="s">${s}</span>`) : `<span class="d">${d}</span>`);
+  return esc(nice(JSON.stringify(o, null, 2))).replace(/(&quot;(?:\\\\|\\&quot;|(?!&quot;).)*&quot;)(\s*:)?|\b(-?\d+(?:\.\d+)?|true|false|null)\b/g, (m, s, c, d) => s ? (c ? `<span class="k">${s}</span>${c}` : `<span class="s">${s}</span>`) : `<span class="d">${d}</span>`);
 }
 
 function apiView() {
@@ -121,9 +121,9 @@ function bench() {
   $("#work").hidden = true; $("#bench").hidden = false;
   document.querySelectorAll(".nav").forEach(b => b.setAttribute("aria-current", b.id === "to-bench"));
   const r = setup.recorded, last = r.runs[r.runs.length - 1];
-  $("#bench").innerHTML = `<h2>Benchmark record</h2><p class="label">${esc(r.label)}</p>
+  $("#bench").innerHTML = `<header class="band"><h2>Benchmark record</h2><p class="label">${esc(r.label)}</p>
   <div class="figs"><div><b>${last}<small> of ${r.total}</small></b><span>tasks solved, practice run 8</span></div><div><b>${r.median}</b><span>median tokens a task, run 8</span></div>
-  <div><b>${r.holdout[0]}<small> of ${r.holdout[1]}</small></b><span>hold-out questions, first piece holds the fact</span></div><div><b>${r.runs.length}</b><span>practice runs</span></div></div>
+  <div><b>${r.holdout[0]}<small> of ${r.holdout[1]}</small></b><span>hold-out questions, first piece holds the fact</span></div><div><b>${r.runs.length}</b><span>practice runs</span></div></div></header>
   <div class="bgrid"><div><h3>Tasks solved in each practice run, of ${r.total}</h3><div class="runs">${r.runs.map(n => `<div><b>${n}</b><i style="height:${78 * n / r.total}%"></i></div>`).join("")}</div>
   <div class="axis">${r.runs.map((_, i) => `<span>Run ${i + 1}</span>`).join("")}</div></div>
   <div><h3>Solved by blocker, run 8</h3><table><tbody>${r.blockers.map(([b, s, t]) => `<tr><td>Blocker ${b}</td><td class="${s < t ? "part" : ""}" style="--w:${100 * s / t}%"><i></i></td><td class="n">${s} of ${t}</td></tr>`).join("")}</tbody></table></div></div>
