@@ -15,7 +15,7 @@ python3 tests/run_tests.py         # fixture sites plus the engine, about 15 s
 ### Slay Search Console
 
 ```bash
-python3 ui/console.py              # then open http://127.0.0.1:8790
+python3 ui/console.py              # opens http://127.0.0.1:8790 in your browser; --no-browser turns that off
 ```
 
 A page that shows the engine at work on six scenarios: the timing of each step, every page it compared with its scores, the warnings,

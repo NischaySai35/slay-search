@@ -2,6 +2,7 @@
 
     python3 ui/console.py            http://127.0.0.1:8790, local stand-in pages only, no network
     python3 ui/console.py --live     also allows questions to the live web
+    python3 ui/console.py --no-browser   does not open the browser by itself
 
 The engine runs inside this process and its files are not changed. A few of its functions are wrapped here to note
 their timings, scores and what they left out; every figure sent to the page is one the engine computed.
@@ -10,11 +11,14 @@ import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import urllib.parse
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -265,11 +269,40 @@ class Handler(BaseHTTPRequestHandler):
             self.send({"error": f"The console could not finish this run ({type(e).__name__})."}, status=500)
 
 
+def windows_open(url):
+    """Inside WSL: the command that opens an address in the Windows browser, or None when this is not WSL or Windows is out of reach."""
+    try:
+        wsl = "microsoft" in open("/proc/version", encoding="utf-8").read().lower()
+    except OSError:
+        wsl = False
+    if not wsl:
+        return None
+    for name, path, args in (("explorer.exe", "/mnt/c/Windows/explorer.exe", [url]), ("cmd.exe", "/mnt/c/Windows/System32/cmd.exe", ["/c", "start", "", url])):
+        exe = shutil.which(name) or (path if os.path.exists(path) else None)
+        if exe:
+            return [exe, *args]
+    return None
+
+
+def open_browser(url):
+    """A convenience only: whatever goes wrong here, the server keeps running and its address stands in the terminal."""
+    try:
+        cmd = windows_open(url)
+        if cmd:                                      # Windows programs complain about a Linux folder, so start them from the Windows drive
+            subprocess.run(cmd, cwd="/mnt/c" if os.path.isdir("/mnt/c") else None, timeout=15,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif not sys.platform.startswith("linux") or any(os.environ.get(k) for k in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER")):
+            webbrowser.open(url)                     # without a desktop, Linux would start a text browser in this terminal
+    except Exception:
+        pass
+
+
 def main():
     global LIVE
     ap = argparse.ArgumentParser(description="Slay Search Console")
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--live", action="store_true", help="allow questions to the live web (not while a benchmark run is in progress)")
+    ap.add_argument("--no-browser", action="store_true", help="do not open the console in the browser")
     a = ap.parse_args()
     LIVE = a.live
     site = ThreadingHTTPServer(("127.0.0.1", 0), fixtures.Site)
@@ -279,6 +312,8 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     srv.daemon_threads = True
     print(f"Slay Search Console: http://127.0.0.1:{a.port}   (Ctrl+C stops it)", flush=True)
+    if not a.no_browser:                             # the port is already listening here
+        threading.Thread(target=open_browser, args=(f"http://127.0.0.1:{a.port}",), daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
