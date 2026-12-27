@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: slay-search-console
+    runtime: python
+    plan: free
+    buildCommand: ""
+    startCommand: python ui/console.py --host 0.0.0.0 --port $PORT --no-browser
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+
+  - type: web
+    name: slay-search-api
+    runtime: python
+    plan: free
+    buildCommand: ""
+    startCommand: python server.py --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: REQUEST_LOG
+        value: ""
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: SEC_CONTACT
+        sync: false
