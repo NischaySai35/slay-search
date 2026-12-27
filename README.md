@@ -12,6 +12,17 @@ bash run-benchmark.sh              # local smoke check
 python3 tests/run_tests.py         # fixture sites plus the engine, about 15 s
 ```
 
+### Slay Search Console
+
+```bash
+python3 ui/console.py              # then open http://127.0.0.1:8790
+```
+
+A page that shows the engine at work on six scenarios: the timing of each step, every page it compared with its scores, the warnings,
+the page before and the piece after, and the raw API replies. It runs the real engine on the stand-in pages of the tests, offline, with
+its own cache, and leaves the server on port 8787 alone. The practice results on its last page are recorded, not measured.
+`--live` also allows questions to the live web; do not use that during a benchmark run.
+
 Optional settings, from the environment or a git-ignored `.env` file (`NAME=value` lines):
 
 | Name | Effect |

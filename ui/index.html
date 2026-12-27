@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slay Search Console</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/console.css">
+</head>
+<body>
+<aside class="rail">
+  <header class="brand">
+    <svg viewBox="0 0 48 48" width="46" height="46" aria-hidden="true"><path d="M24 3 42 13v22L24 45 6 35V13Z" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M24 9 37 16.500v15L24 39 11 31.500v-15Z" fill="none" stroke="currentColor" stroke-width=".6" opacity=".6"/><path d="M29.500 18.500c-1.200-2-3.200-3-5.700-3-3 0-5.300 1.600-5.300 4.200 0 5.700 11.300 2.700 11.300 8.600 0 2.700-2.500 4.400-5.800 4.400-2.900 0-5.200-1.200-6.300-3.400" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round"/></svg>
+    <h1>Slay Search <em>Console</em></h1>
+    <p>Team Slay</p>
+  </header>
+  <nav id="scenes" aria-label="Scenarios"></nav>
+  <button class="nav record" id="to-bench"><b>Benchmark record</b><span>Eight practice runs</span></button>
+</aside>
+
+<main>
+  <section id="work">
+    <form id="ask" autocomplete="off">
+      <label class="q"><span>Question</span><input id="query" maxlength="1000" spellcheck="false"></label>
+      <label class="r"><span>Reader</span><select id="role"></select></label>
+      <button class="run" id="run">Run</button>
+      <label class="live" id="live-box"><input type="checkbox" id="live"><i></i><span id="live-text">Live web</span></label>
+    </form>
+    <p class="scope" id="scope"></p>
+    <ol class="pipe" id="pipe"></ol>
+    <div class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-view="rank">Why this page won</button>
+      <button role="tab" data-view="compare">Before and after</button>
+      <button role="tab" data-view="api">API replies</button>
+    </div>
+    <div id="view" class="view" aria-live="polite"></div>
+  </section>
+  <section id="bench" hidden></section>
+</main>
+<script src="/console.js"></script>
+</body>
+</html>
