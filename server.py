@@ -117,6 +117,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.asked, self.began = None, time.monotonic()
+        if self.command == "GET" and self.path.split("?")[0].rstrip("/") == "/health":
+            body = b'{"ok": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         self.fail(405, "unsupported", "Use POST /find, /inspect or /open.")
 
     do_PUT = do_DELETE = do_GET
@@ -178,8 +186,11 @@ class Server(ThreadingHTTPServer):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=8787)
-    srv = Server(("127.0.0.1", ap.parse_args().port), Handler)
+    ap.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8787")))
+    a = ap.parse_args()
+    srv = Server((a.host, a.port), Handler)
     work.start()
     signal.signal(signal.SIGTERM, _quit)
+    print(f"agent-search listening on http://{a.host}:{a.port}", flush=True)
     srv.serve_forever()

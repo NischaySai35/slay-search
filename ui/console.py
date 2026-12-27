@@ -243,6 +243,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
+        if path == "/health":
+            return self.send({"ok": True})
         if path == "/api/setup":
             return self.send({"scenes": [{k: v for k, v in s.items() if k != "bad"} for s in SCENES], "recorded": RECORDED, "live": LIVE})
         if path not in STATIC:
@@ -300,7 +302,8 @@ def open_browser(url):
 def main():
     global LIVE
     ap = argparse.ArgumentParser(description="Slay Search Console")
-    ap.add_argument("--port", type=int, default=8790)
+    ap.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8790")))
     ap.add_argument("--live", action="store_true", help="allow questions to the live web (not while a benchmark run is in progress)")
     ap.add_argument("--no-browser", action="store_true", help="do not open the console in the browser")
     a = ap.parse_args()
@@ -309,11 +312,12 @@ def main():
     site.daemon_threads = True
     threading.Thread(target=site.serve_forever, daemon=True).start()
     fixtures.SITE = f"http://127.0.0.1:{site.server_port}"
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
     srv.daemon_threads = True
-    print(f"Slay Search Console: http://127.0.0.1:{a.port}   (Ctrl+C stops it)", flush=True)
+    display_host = "127.0.0.1" if a.host == "0.0.0.0" else a.host
+    print(f"Slay Search Console: http://{display_host}:{a.port}   (Ctrl+C stops it)", flush=True)
     if not a.no_browser:                             # the port is already listening here
-        threading.Thread(target=open_browser, args=(f"http://127.0.0.1:{a.port}",), daemon=True).start()
+        threading.Thread(target=open_browser, args=(f"http://{display_host}:{a.port}",), daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
