@@ -18,7 +18,7 @@ The spoken text is about 340 words. At a calm pace that is under two and a half 
 | 2:00 – 2:14 | Enter, scene 5: spam | "Three copied affiliate lists against one person who ran a real test. The test comes first. The copies are left out." |
 | 2:14 – 2:28 | Enter, scene 6: roles | "Same question, three readers: disaster relief, a festival, a cooking course. Each one gets their own first page." |
 | 2:28 – 2:42 | The "Less to read" part of WRITEUP.md, or a slide: "9,900 → 420 tokens" | "On twelve real pages, the typical page was nine thousand nine hundred tokens. The piece we return was about four hundred twenty, and it held the answer on eleven of the twelve." |
-| 2:42 – 2:59 | "6 of 6 blockers handled", then a results slide: the eight runs, 462 tokens, 19 of 23 | "Plain Python, no dependencies, built with Claude Code. Eight practice runs took us from twelve to fifty-four of fifty-five, at about four hundred sixty tokens a task. The right piece of the right page, and a warning when something is wrong. Thank you." |
+| 2:42 – 2:59 | "6 of 6 blockers handled", then a results slide: the eight runs, 462 tokens, 19 of 23 | "Plain Python, no dependencies. Eight practice runs took us from twelve to fifty-four of fifty-five, at about four hundred sixty tokens a task. The right piece of the right page, and a warning when something is wrong. Thank you." |
 
 **If you run long,** shorten scene 5 to one sentence. Do not cut scene 1: it is the clearest one.
 

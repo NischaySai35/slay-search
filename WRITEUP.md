@@ -70,13 +70,12 @@ It is about 5,400 lines of Python with no dependencies, and it solved **54 of 55
 
 - The Produck benchmark contract and its check script were the specification: request shapes, limits, error codes and warnings
   follow it, and the check ran after every milestone.
-- The Produck plugin was installed in Claude Code during the build. At the start we searched Produck for a workflow to reuse. The
+- The Produck plugin was installed during the build. At the start we searched Produck for a workflow to reuse. The
   search was not available, because this computer was not linked to an account, so no saved workflow was reused.
 - The published practice prompts guided the work. Sending them through the engine by hand led to the direct lookups, the resting
   search engines and better ranking of tables.
 
-**Built with Claude Code.** A person set the goals and the rules and started every practice run. Claude Code wrote the code, the tests and
-the documents. No answer to a practice task is stored in the engine: every fix is a general rule, and the practice runs showed which rules were still missing.
+No answer to a practice task is stored in the engine: every fix is a general rule, and the practice runs showed which rules were still missing.
 
 ## Known limits
 
